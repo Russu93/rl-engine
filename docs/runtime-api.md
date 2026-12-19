@@ -142,6 +142,8 @@ let wall = TileDef::new('#', Color::new(105, 105, 105), "wall")
 | `game.over` / `game.won` | игра завершена / победой |
 | `game.player()` | ссылка на сущность игрока |
 | `game.step(input)` | один полный ход (игрок → монстры → обзор → итог) |
+| `game.drain_sfx()` | забрать и очистить очередь звуковых событий шага |
+| `game.say(msg)` | добавить сообщение в журнал (для экранного слоя) |
 | `game.build_screen()` | собрать `ScreenBuffer` без ввода-вывода |
 | `game.render(term)` | нарисовать кадр в `Terminal` |
 
@@ -177,6 +179,32 @@ let wall = TileDef::new('#', Color::new(105, 105, 105), "wall")
 | `buffer_to_ansi(buf)` | сериализация буфера в ANSI truecolor-строку |
 | `Terminal` | raw-режим и альтернативный экран: `enter`, `draw`, `leave` |
 | `read_key()` | блокирующее чтение клавиши → `Input` |
+
+---
+
+## 🔊 `sound` — процедурные 8-битные звуки
+
+Без внешних зависимостей: меандр синтезируется в WAV прямо в коде,
+проигрывает системный плеер (`afplay` / `paplay` / `aplay`).
+
+| Тип / функция | Назначение |
+|---|---|
+| `Sfx` | пресеты: `Step`, `Pickup`, `Attack`, `Hurt`, `Kill`, `Victory`, `Defeat`, `MenuMove`, `MenuSelect` |
+| `sound::play(sfx)` | неблокирующе поставить звук в очередь (в тестах — no-op) |
+| `sound::enabled()` / `set_enabled(on)` / `toggle()` | глобальный выключатель звука |
+| `sound::render_wav(notes, volume)` | синтез WAV из нот `[(частота_Гц, длительность_мс)]` |
+| `sound::preset(sfx)` | ноты пресета |
+
+Звук отключается переменной окружения `RL_SFX=off` (или `0`, `false`,
+`mute`, `no`) — читается один раз при первом вызове. В игре клавиша `M`
+переключает звук на лету.
+
+```rust
+use rl_engine::sound;
+
+sound::set_enabled(true);
+sound::play(sound::Sfx::Victory); // не блокирует игровой цикл
+```
 
 `Game::build_screen()` + `buffer_to_ansi` работают **без терминала** —
 это основа headless-тестов рендера.

@@ -14,6 +14,7 @@ use crate::entity::{Ai, Entity};
 use crate::fov;
 use crate::map::GameMap;
 use crate::pack;
+use crate::sound::{self, Sfx};
 use crate::term::{self, Input, ScreenBuffer, Terminal};
 use crate::tile::{Color, TileDef};
 use crate::ui::{
@@ -87,6 +88,12 @@ pub struct Game {
     items_total: usize,
     /// Всего враждебных сущностей на карте (для прогресса в HUD).
     hostiles_total: usize,
+    /// Звуковые события, накопившиеся с последнего [`drain_sfx`](Game::drain_sfx).
+    ///
+    /// Сама логика звука не проигрывает: она лишь складывает эффекты в эту
+    /// очередь, а решает [`advance`] (экранный слой) или вызывающий код.
+    /// Так [`Game::step`](Game::step) остаётся чистой и тестируемой headless.
+    sfx: Vec<Sfx>,
 }
 
 impl Game {
@@ -112,6 +119,7 @@ impl Game {
             won: false,
             items_total,
             hostiles_total,
+            sfx: Vec::new(),
         };
         // Пересчитываем обзор от стартовой позиции игрока.
         let (px, py) = {
@@ -172,6 +180,21 @@ impl Game {
         if self.log.len() > 200 {
             self.log.drain(0..100);
         }
+    }
+
+    /// Публичное добавление сообщения в журнал (для экранного слоя).
+    ///
+    /// Например, чтобы показать результат переключения звука по клавише `M`.
+    pub fn say(&mut self, msg: impl Into<String>) {
+        self.log_msg(msg.into());
+    }
+
+    /// Забирает и очищает накопленные звуковые события.
+    ///
+    /// Вызывается из экранного слоя ([`advance`]) после каждого шага:
+    /// события шага проигрываются и очередь опустошается.
+    pub fn drain_sfx(&mut self) -> Vec<Sfx> {
+        std::mem::take(&mut self.sfx)
     }
 
     /// Индекс живого существа (не предмета) в клетке `(x, y)`, если он есть.
@@ -272,20 +295,27 @@ impl Game {
         if self.def.map.walkable(&self.def.tiles, nx, ny) {
             self.player_mut().x = nx;
             self.player_mut().y = ny;
-            self.pickup_at(nx, ny);
+            // Подбор уже добавит свой звук; шаг — тихий тик.
+            if !self.pickup_at(nx, ny) {
+                self.sfx.push(Sfx::Step);
+            }
         }
     }
 
     /// Пытается подобрать предмет в клетке `(x, y)`.
     ///
     /// Подбор «помечает» предмет мёртвым (`hp = 0`), чтобы он исчез с карты
-    /// и больше не участвовал в подсчётах.
-    fn pickup_at(&mut self, x: i32, y: i32) {
+    /// и больше не участвовал в подсчётах. Возвращает `true`, если предмет
+    /// действительно был подобран.
+    fn pickup_at(&mut self, x: i32, y: i32) -> bool {
         if let Some(ii) = self.item_at(x, y) {
             let name = self.def.entities[ii].name.clone();
             self.def.entities[ii].hp = 0; // помечаем предмет подобранным
             self.log_msg(format!("Подобрано: {}.", name));
+            self.sfx.push(Sfx::Pickup);
+            return true;
         }
+        false
     }
 
     /// Атака: сущность `ai` бьёт сущность `di`.
@@ -299,12 +329,21 @@ impl Game {
         let aname = self.def.entities[ai].name.clone();
         let dname = self.def.entities[di].name.clone();
         let dhp = self.def.entities[di].hp;
+        let target_is_player = self.def.entities[di].is_player;
+        // Звук попадания: если бьют игрока — тревожный тон, иначе — шлёпок удара.
+        self.sfx.push(if target_is_player {
+            Sfx::Hurt
+        } else {
+            Sfx::Attack
+        });
         if !self.def.entities[di].alive() {
             // Цель погибла.
-            if self.def.entities[di].is_player {
+            if target_is_player {
                 self.log_msg(format!("{} вас убивает. Вы погибли.", aname));
             } else {
                 self.log_msg(format!("{} повержен!", dname));
+                // Враг мёртв — короткий фанфарный аккорд поверх удара.
+                self.sfx.push(Sfx::Kill);
             }
         } else {
             // Цель выжила — показываем нанесённый урон и остаток HP.
@@ -394,6 +433,7 @@ impl Game {
             // Игрок погиб — поражение.
             self.over = true;
             self.won = false;
+            self.sfx.push(Sfx::Defeat);
             return;
         }
         match self.def.victory {
@@ -403,6 +443,7 @@ impl Game {
                     self.over = true;
                     self.won = true;
                     self.log_msg("Всё золото собрано! Победа!".into());
+                    self.sfx.push(Sfx::Victory);
                 }
             }
             Victory::KillAllHostiles => {
@@ -411,6 +452,7 @@ impl Game {
                     self.over = true;
                     self.won = true;
                     self.log_msg("Все враги повержены! Победа!".into());
+                    self.sfx.push(Sfx::Victory);
                 }
             }
         }
@@ -586,6 +628,7 @@ impl Game {
             .add("↑↓←→", "ход")
             .add(".", "ждать")
             .add("Esc", "пауза")
+            .add("M", "звук")
             .render(&mut buf, Rect::new(1, map_h + 6, screen_w.saturating_sub(2), 1));
 
         buf
@@ -661,6 +704,7 @@ fn help_dialog() -> Dialog {
         .line("Esc или q — пауза / меню")
         .line("Enter или пробел — подтвердить выбор")
         .line("1..9 — быстрый выбор пункта меню")
+        .line("M — включить/выключить звук")
         .button("Назад")
 }
 
@@ -681,6 +725,34 @@ fn game_over_dialog(game: &Game) -> Dialog {
     }
 }
 
+/// Звук навигации по меню: сравнение выбранного пункта до и после ввода.
+///
+/// Перемещение — короткий тик, выбор/отмена — подтверждающий блип.
+fn menu_feedback(before: usize, after: usize, result: &MenuResult) {
+    match result {
+        MenuResult::Selected(_) => sound::play(Sfx::MenuSelect),
+        MenuResult::Cancelled => sound::play(Sfx::MenuMove),
+        MenuResult::None => {
+            if before != after {
+                sound::play(Sfx::MenuMove);
+            }
+        }
+    }
+}
+
+/// Звук навигации по диалогу: сравнение выбранной кнопки до и после ввода.
+fn dialog_feedback(before: usize, after: usize, result: &DialogResult) {
+    match result {
+        DialogResult::Button(_) => sound::play(Sfx::MenuSelect),
+        DialogResult::Cancelled => sound::play(Sfx::MenuMove),
+        DialogResult::None => {
+            if before != after {
+                sound::play(Sfx::MenuMove);
+            }
+        }
+    }
+}
+
 /// Обрабатывает один ввод в текущем экране и переключает экраны.
 ///
 /// Вынесено отдельно от [`run`], чтобы всю навигацию по меню можно было
@@ -692,42 +764,63 @@ fn game_over_dialog(game: &Game) -> Dialog {
 fn advance(game: &mut Game, original: &GameDef, screen: &mut Screen, input: Input) -> Flow {
     match screen {
         // --- Главное меню ---
-        Screen::MainMenu(menu) => match menu.handle_input(input) {
-            MenuResult::Selected(0) => {
+        Screen::MainMenu(menu) => {
+            let before = menu.selected;
+            let result = menu.handle_input(input);
+            menu_feedback(before, menu.selected, &result);
+            match result {
                 // Новая игра.
-                *game = Game::new(original.clone());
-                *screen = Screen::Playing;
-            }
-            MenuResult::Selected(1) => {
+                MenuResult::Selected(0) => {
+                    *game = Game::new(original.clone());
+                    *screen = Screen::Playing;
+                }
                 // Управление.
-                *screen = Screen::Help {
-                    back: HelpBack::MainMenu,
-                    dialog: help_dialog(),
-                };
+                MenuResult::Selected(1) => {
+                    *screen = Screen::Help {
+                        back: HelpBack::MainMenu,
+                        dialog: help_dialog(),
+                    };
+                }
+                // «Выход» или Esc — закрыть приложение.
+                MenuResult::Selected(_) | MenuResult::Cancelled => return Flow::Exit,
+                MenuResult::None => {}
             }
-            // «Выход» или Esc — закрыть приложение.
-            MenuResult::Selected(_) | MenuResult::Cancelled => return Flow::Exit,
-            MenuResult::None => {}
-        },
+        }
 
         // --- Справка ---
-        Screen::Help { back, dialog } => match dialog.handle_input(input) {
-            DialogResult::Button(_) | DialogResult::Cancelled => {
-                *screen = match *back {
-                    HelpBack::MainMenu => Screen::MainMenu(main_menu()),
-                    HelpBack::Paused => Screen::Paused(pause_menu()),
-                };
+        Screen::Help { back, dialog } => {
+            let before = dialog.selected;
+            let result = dialog.handle_input(input);
+            dialog_feedback(before, dialog.selected, &result);
+            match result {
+                DialogResult::Button(_) | DialogResult::Cancelled => {
+                    *screen = match *back {
+                        HelpBack::MainMenu => Screen::MainMenu(main_menu()),
+                        HelpBack::Paused => Screen::Paused(pause_menu()),
+                    };
+                }
+                DialogResult::None => {}
             }
-            DialogResult::None => {}
-        },
+        }
 
         // --- Игра ---
         Screen::Playing => {
-            // Esc/q во время партии открывают паузу, а не выходят сразу.
-            if matches!(input, Input::Back | Input::Quit) {
+            // M — переключение звука на лету.
+            if let Input::Char('m' | 'M' | 'ь' | 'Ь') = input {
+                let on = sound::toggle();
+                game.say(if on { "Звук включён." } else { "Звук выключен." });
+                if on {
+                    sound::play(Sfx::MenuSelect);
+                }
+            } else if matches!(input, Input::Back | Input::Quit) {
+                // Esc/q во время партии открывают паузу, а не выходят сразу.
                 *screen = Screen::Paused(pause_menu());
             } else {
                 game.step(input);
+                // Озвучиваем события шага: шаги, удары, подбор, финал.
+                for sfx in game.drain_sfx() {
+                    sound::play(sfx);
+                }
                 if game.over {
                     *screen = Screen::GameOver(game_over_dialog(game));
                 }
@@ -735,33 +828,43 @@ fn advance(game: &mut Game, original: &GameDef, screen: &mut Screen, input: Inpu
         }
 
         // --- Пауза ---
-        Screen::Paused(menu) => match menu.handle_input(input) {
-            MenuResult::Selected(0) | MenuResult::Cancelled => *screen = Screen::Playing,
-            MenuResult::Selected(1) => {
-                *game = Game::new(original.clone());
-                *screen = Screen::Playing;
+        Screen::Paused(menu) => {
+            let before = menu.selected;
+            let result = menu.handle_input(input);
+            menu_feedback(before, menu.selected, &result);
+            match result {
+                MenuResult::Selected(0) | MenuResult::Cancelled => *screen = Screen::Playing,
+                MenuResult::Selected(1) => {
+                    *game = Game::new(original.clone());
+                    *screen = Screen::Playing;
+                }
+                MenuResult::Selected(2) => {
+                    *screen = Screen::Help {
+                        back: HelpBack::Paused,
+                        dialog: help_dialog(),
+                    };
+                }
+                MenuResult::Selected(_) => *screen = Screen::MainMenu(main_menu()),
+                MenuResult::None => {}
             }
-            MenuResult::Selected(2) => {
-                *screen = Screen::Help {
-                    back: HelpBack::Paused,
-                    dialog: help_dialog(),
-                };
-            }
-            MenuResult::Selected(_) => *screen = Screen::MainMenu(main_menu()),
-            MenuResult::None => {}
-        },
+        }
 
         // --- Окончание партии ---
-        Screen::GameOver(dialog) => match dialog.handle_input(input) {
-            DialogResult::Button(0) => {
-                *game = Game::new(original.clone());
-                *screen = Screen::Playing;
+        Screen::GameOver(dialog) => {
+            let before = dialog.selected;
+            let result = dialog.handle_input(input);
+            dialog_feedback(before, dialog.selected, &result);
+            match result {
+                DialogResult::Button(0) => {
+                    *game = Game::new(original.clone());
+                    *screen = Screen::Playing;
+                }
+                DialogResult::Button(_) | DialogResult::Cancelled => {
+                    *screen = Screen::MainMenu(main_menu());
+                }
+                DialogResult::None => {}
             }
-            DialogResult::Button(_) | DialogResult::Cancelled => {
-                *screen = Screen::MainMenu(main_menu());
-            }
-            DialogResult::None => {}
-        },
+        }
     }
     Flow::Continue
 }
@@ -1068,5 +1171,55 @@ pub(crate) mod tests {
         assert!(matches!(screen, Screen::Playing));
         assert!(!game.over);
         assert_eq!(game.turn, 0);
+    }
+
+    #[test]
+    fn step_pushes_step_and_pickup_sfx() {
+        let mut g = Game::new(demo_def());
+        // Первый шаг вправо — обычный ход, звук шага.
+        g.step(Input::Right);
+        assert_eq!(g.drain_sfx(), vec![Sfx::Step]);
+        // Второй шаг — подбор золота и победа: звук подбора + фанфара.
+        g.step(Input::Right);
+        let sfx = g.drain_sfx();
+        assert!(sfx.contains(&Sfx::Pickup), "no pickup sfx: {:?}", sfx);
+        assert!(sfx.contains(&Sfx::Victory), "no victory sfx: {:?}", sfx);
+        // Очередь пуста после drain.
+        assert!(g.drain_sfx().is_empty());
+    }
+
+    #[test]
+    fn attack_pushes_hit_and_kill_sfx() {
+        let mut g = Game::new(demo_def());
+        // Идём к гоблину в (3,2) мимо золота: вправо, вниз.
+        g.step(Input::Right); // подходим к клетке над гоблином
+        g.step(Input::Down); // толчок в гоблина: первый удар
+        let sfx = g.drain_sfx();
+        // У гоблина 4 HP, атака игрока 3 -> выжил; гоблин ударил в ответ.
+        assert!(sfx.contains(&Sfx::Attack), "no attack sfx: {:?}", sfx);
+        assert!(sfx.contains(&Sfx::Hurt), "no hurt sfx: {:?}", sfx);
+        assert!(!sfx.contains(&Sfx::Kill), "goblin still alive");
+        // Второй удар добивает гоблина: удар + звук гибели.
+        g.step(Input::Down);
+        let sfx = g.drain_sfx();
+        assert!(sfx.contains(&Sfx::Attack), "no attack sfx: {:?}", sfx);
+        assert!(sfx.contains(&Sfx::Kill), "no kill sfx: {:?}", sfx);
+    }
+
+    #[test]
+    fn mute_key_toggles_sound_and_logs() {
+        let original = demo_def();
+        let mut game = Game::new(original.clone());
+        let mut screen = Screen::Playing;
+        sound::set_enabled(true);
+
+        // M переключает звук и пишет в журнал.
+        advance(&mut game, &original, &mut screen, Input::Char('m'));
+        assert!(!sound::enabled(), "M must mute the sound");
+        assert!(game.log.iter().any(|l| l.contains("выключен")));
+        // Повторное нажатие включает обратно.
+        advance(&mut game, &original, &mut screen, Input::Char('m'));
+        assert!(sound::enabled(), "M must unmute the sound");
+        sound::set_enabled(true);
     }
 }

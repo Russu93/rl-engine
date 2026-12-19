@@ -35,6 +35,7 @@ const PAGES = [
       <tr><td>Формат ресурсов</td><td><code>.rlpack</code> — бинарный архив (магия <code>RLPK</code>)</td></tr>
       <tr><td>Компилятор</td><td><code>rlc</code> — build / pack / run / check</td></tr>
       <tr><td>Интерфейс</td><td>меню, пауза, справка, диалоги, HUD-полосы (модуль <code>ui</code>)</td></tr>
+      <tr><td>Звук</td><td>процедурные 8-bit эффекты без зависимостей (модуль <code>sound</code>)</td></tr>
       <tr><td>Тесты</td><td><code>cargo test</code> — парсер, pack, логика, рендер, экраны</td></tr>
       <tr><td>Лицензия</td><td>PolyForm Noncommercial 1.0.0</td></tr>
     </table></div>
@@ -427,7 +428,7 @@ entity gold   Gold   21 3  item</pre>
 };</code></pre>
     </div>
     <p>Модули: <code>tile</code>, <code>map</code>, <code>entity</code>, <code>fov</code>,
-    <code>term</code>, <code>ui</code>, <code>game</code>, <code>pack</code>, <code>rlc</code>.</p>
+    <code>term</code>, <code>ui</code>, <code>sound</code>, <code>game</code>, <code>pack</code>, <code>rlc</code>.</p>
 
     <h2>GameDef — статическое описание игры</h2>
     <div class="table-wrap"><table>
@@ -507,6 +508,8 @@ entity gold   Gold   21 3  item</pre>
       <tr><td><code>game.over</code> / <code>game.won</code></td><td>игра завершена / победой</td></tr>
       <tr><td><code>game.player()</code></td><td>ссылка на сущность игрока</td></tr>
       <tr><td><code>game.step(input)</code></td><td>один полный ход</td></tr>
+      <tr><td><code>game.drain_sfx()</code></td><td>забрать и очистить очередь звуковых событий шага</td></tr>
+      <tr><td><code>game.say(msg)</code></td><td>добавить сообщение в журнал (для экранного слоя)</td></tr>
       <tr><td><code>game.build_screen()</code></td><td>собрать ScreenBuffer без ввода-вывода</td></tr>
       <tr><td><code>game.render(term)</code></td><td>нарисовать кадр в терминал</td></tr>
     </table></div>
@@ -539,6 +542,31 @@ rl_engine::run(def: GameDef) -> std::io::Result<()>;
 
 <span class="cm">// Из байтов .rlpack (вызывает скомпилированная игра)</span>
 rl_engine::run_from_pack(bytes: &[u8]) -> Result<(), String>;</code></pre>
+    </div>
+
+    <h2>sound — процедурные 8-bit звуки</h2>
+    <p>Без внешних зависимостей: меандр синтезируется в WAV прямо в коде
+    (22050 Гц, 16-бит PCM, моно), а проигрывает системный плеер —
+    <code>afplay</code> на macOS, <code>paplay</code>/<code>aplay</code> на Linux.
+    Если плеер не найден, звук молча отключается.</p>
+    <div class="table-wrap"><table>
+      <tr><th>Тип / функция</th><th>Назначение</th></tr>
+      <tr><td><code>Sfx</code></td><td>пресеты: Step, Pickup, Attack, Hurt, Kill, Victory, Defeat, MenuMove, MenuSelect</td></tr>
+      <tr><td><code>sound::play(sfx)</code></td><td>неблокирующе поставить звук в очередь (в тестах — no-op)</td></tr>
+      <tr><td><code>sound::enabled()</code> / <code>set_enabled(on)</code> / <code>toggle()</code></td><td>глобальный выключатель звука</td></tr>
+      <tr><td><code>sound::render_wav(notes, volume)</code></td><td>синтез WAV из нот [(частота_Гц, длительность_мс)]</td></tr>
+      <tr><td><code>sound::preset(sfx)</code></td><td>ноты пресета</td></tr>
+    </table></div>
+    <p>Звук отключается переменной окружения <code>RL_SFX=off</code> (или <code>0</code>,
+    <code>false</code>, <code>mute</code>, <code>no</code>). В игре клавиша <code>M</code>
+    переключает звук на лету. Очередь с фоном-потоком: игровой цикл не ждёт звук,
+    а переполненные события отбрасываются.</p>
+    <div class="code-block">
+      <div class="code-head"><span>rust</span><button class="code-copy">копировать</button></div>
+      <pre><code><span class="kw">use</span> rl_engine::sound;
+
+sound::set_enabled(<span class="kw">true</span>);
+sound::play(sound::Sfx::Victory); <span class="cm">// не блокирует игровой цикл</span></code></pre>
     </div>
 
     <h2>Headless-симуляция</h2>
@@ -766,12 +794,15 @@ draw_frame(&amp;<span class="kw">mut</span> buf, Rect::new(<span class="nu">0</s
       <tr><td>Данные мира</td><td>tile, map, entity</td><td>что такое тайл, карта и сущность</td></tr>
       <tr><td>Правила</td><td>fov, game</td><td>обзор, ходы, бой, победа/поражение</td></tr>
       <tr><td>Представление</td><td>term, ui</td><td>буфер экрана, ANSI-рендер, ввод, виджеты</td></tr>
+      <tr><td>Звук</td><td>sound</td><td>процедурные 8-bit эффекты (WAV-синтез + системный плеер)</td></tr>
       <tr><td>Хранилище</td><td>pack</td><td>бинарная сериализация GameDef</td></tr>
       <tr><td>Тулчейн</td><td>rlc</td><td>.rgl → .rlpack → нативный бинарник</td></tr>
     </table></div>
     <p>Ключевое разделение: <strong>Game (логика) не знает о терминале</strong>. Он умеет
     только <code>step(Input)</code> и <code>build_screen()</code>. Всё, что касается raw-режима
-    и клавиш, живёт в <code>term</code> и в обёртке <code>run</code>.</p>
+    и клавиш, живёт в <code>term</code> и в обёртке <code>run</code>. Звук устроен аналогично:
+    <code>Game</code> лишь складывает события шага в очередь (<code>drain_sfx</code>),
+    а проигрыванием занимается экранный слой через <code>sound::play</code>.</p>
 
     <h2>Пайплайн rlc build</h2>
     <div class="code-block">
@@ -1142,7 +1173,25 @@ entity soul     Soul     <span class="nu">24 8</span>  item</pre>
       <p class="page-subtitle">новые записи добавляются сверху по ходу разработки</p>
     </div>
 
-    <h2>v0.1.2 — «Мастерская интерфейсов» <span class="badge gold">текущая</span></h2>
+    <h2>v0.1.3 — «Голос подземелья» <span class="badge gold">текущая</span></h2>
+    <h3>Движок</h3>
+    <ul>
+      <li>Новый модуль <strong>sound</strong>: процедурные 8-bit звуки без внешних
+          зависимостей — синтез меандра в WAV прямо в коде (22050 Гц, 16-бит PCM),
+          воспроизведение системным плеером (afplay на macOS, paplay/aplay на Linux).
+          Очередь с фоном-потоком: игровой цикл не ждёт звук.</li>
+      <li>Эффекты: шаг, подбор, удар, боль, гибель врага, фанфара победы,
+          траур поражения, тик и блип меню.</li>
+      <li>game: события шага копятся в очередь (drain_sfx) — логика остаётся
+          headless-чистой; озвучивает экранный слой. Клавиша <strong>M</strong> —
+          вкл/выкл звука на лету; переменная окружения RL_SFX=off — полное
+          отключение при запуске.</li>
+      <li>Подсказка «M звук» в HUD и в справке по управлению.</li>
+      <li>Тесты: валидность WAV-заголовка, все пресеты, обе полярности меандра,
+          клампинг громкости, очередь звуковых событий шага.</li>
+    </ul>
+
+    <h2>v0.1.2 — «Мастерская интерфейсов»</h2>
     <h3>Движок</h3>
     <ul>
       <li>Модуль <strong>ui</strong>: Rect/Size (компоновка), FrameStyle/draw_frame (рамки),

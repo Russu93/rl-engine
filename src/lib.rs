@@ -27,6 +27,8 @@ pub mod fov;
 pub mod term;
 /// Инструменты интерфейса: компоновка, рамки, лейблы, меню, диалоги.
 pub mod ui;
+/// Процедурные 8-битные звуковые эффекты (WAV-синтез + системный плеер).
+pub mod sound;
 /// Описание игры, состояние и пошаговый игровой цикл.
 pub mod game;
 /// Бинарный контейнер ресурсов `.rlpack` (сериализация/десериализация).
@@ -50,6 +52,7 @@ pub use ui::{
     draw_frame, Align, Dialog, DialogResult, FrameStyle, KeyHints, Label, Menu, MenuResult,
     ProgressBar, Rect, Size,
 };
+pub use sound::Sfx;
 pub use term::{Input, ScreenBuffer};
 
 /// Возвращает версию движка (берётся из Cargo.toml на этапе компиляции).
