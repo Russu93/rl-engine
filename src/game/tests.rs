@@ -9,6 +9,7 @@ use crate::sound::{self, Sfx};
 use crate::term::{Input, ScreenBuffer};
 use crate::tile::{Color, TileDef};
 use crate::ui;
+use std::collections::HashSet;
 
 
     /// Строит простое демо-описание игры для модульных тестов.
@@ -427,4 +428,119 @@ use crate::ui;
         let idle = simulate(&def, |_g| Input::Wait, 5);
         assert_eq!(idle.turns, 5);
         assert!(!idle.over);
+    }
+
+    /// Карта с комнатами за стеной: герой внизу, гоблин наверху, между ними
+    /// сплошная стена с проходом только по краям.
+    ///
+    /// ```text
+    /// #######
+    /// #..g..#     гоблин в (3,1)
+    /// #.###.#     стена, обход через (1,2) или (5,2)
+    /// #..@..#     герой в (3,3)
+    /// #######
+    /// ```
+    ///
+    /// Прямой путь к герою перекрыт: жадный шаг гоблина вниз упирался бы в
+    /// стену, и он бесконечно ждал бы, пока герой не войдёт в комнату.
+    fn walled_def() -> GameDef {
+        let mut def = demo_def();
+        let rows = vec![
+            "#######".to_string(),
+            "#..g..#".to_string(),
+            "#.###.#".to_string(),
+            "#..@..#".to_string(),
+            "#######".to_string(),
+        ];
+        def.width = 7;
+        def.height = 5;
+        // Предметов на карте нет — иначе партия закончилась бы победой на
+        // первом же ходу и монстры не пошли бы к герою.
+        def.victory = Victory::KillAllHostiles;
+        def.map = GameMap::from_rows(&rows, &def.tiles);
+        def.entities = vec![
+            Entity { id: 1, tile: 2, x: 3, y: 3, hp: 40, max_hp: 40, attack: 3, defense: 1, name: "Hero".into(), is_player: true, is_item: false, ai: Ai::Static },
+            Entity { id: 3, tile: 3, x: 3, y: 1, hp: 4, max_hp: 4, attack: 2, defense: 0, name: "Goblin".into(), is_player: false, is_item: false, ai: Ai::Hostile },
+        ];
+        def
+    }
+
+    #[test]
+    fn monster_walks_around_walls() {
+        // Главный тест бага «враг ждёт за стеной»: гоблин обязан тронуться
+        // с места, хотя прямая дорога к герою перекрыта стеной.
+        let mut g = Game::new(walled_def());
+        let start = (g.def.entities[1].x, g.def.entities[1].y);
+        assert_eq!(start, (3, 1));
+        g.step(Input::Wait);
+        let after = (g.def.entities[1].x, g.def.entities[1].y);
+        assert_ne!(after, start, "гоблин застрял у стены вместо обхода");
+    }
+
+    #[test]
+    fn monster_reaches_player_through_corridor() {
+        // Дойдя по извилистому пути, гоблин должен дойти до героя и ударить —
+        // даже если герой всё это время стоит на месте.
+        let mut g = Game::new(walled_def());
+        for _ in 0..12 {
+            if g.over {
+                break;
+            }
+            g.step(Input::Wait);
+        }
+        let goblin = &g.def.entities[1];
+        assert!(goblin.alive(), "гоблин не должен погибать сам");
+        // Гоблин подошёл вплотную и бьёт: у героя должно быть меньше HP.
+        let dist = (goblin.x - g.player().x).abs() + (goblin.y - g.player().y).abs();
+        assert_eq!(dist, 1, "гоблин не дошёл до героя: он в ({}, {})", goblin.x, goblin.y);
+        assert!(
+            g.player().hp < g.player().max_hp,
+            "герой не получил урон: {:?}",
+            g.log
+        );
+        assert!(g.log.iter().any(|l| l.contains("бьёт")), "нет атаки гоблина");
+    }
+
+    #[test]
+    fn chase_field_skips_unreachable_cells() {
+        // Поле погони строится от игрока и обходит стены: клетка за стеной
+        // достижима, но не напрямую; за пределом глубины клеток в поле нет.
+        let g = Game::new(walled_def());
+        let field = g.chase_field(g.player_index());
+        // Сам герой — расстояние 0.
+        assert_eq!(field.get(&(3, 3)), Some(&0));
+        // Стена в поле не попадает.
+        assert_eq!(field.get(&(3, 2)), None, "стена не должна быть в поле");
+        // Клетка рядом с гоблином достижима в обход (через (1,2)/(1,1)).
+        let goblin_d = *field.get(&(3, 1)).expect("клетка гоблина достижима");
+        assert!(goblin_d >= 4, "слишком короткий путь: {}", goblin_d);
+        // Всё поле укладывается в лимит глубины.
+        assert!(field
+            .values()
+            .all(|&d| d <= crate::game::state::CHASE_MAX_DIST));
+    }
+
+    #[test]
+    fn monsters_do_not_stack_on_one_cell() {
+        // Два гоблина рядом: на одну клетку никто не встанет — второй подождёт.
+        let mut def = walled_def();
+        def.entities.push(Entity { id: 4, tile: 3, x: 2, y: 1, hp: 4, max_hp: 4, attack: 2, defense: 0, name: "Goblin2".into(), is_player: false, is_item: false, ai: Ai::Hostile });
+        let mut g = Game::new(def);
+        for _ in 0..6 {
+            g.step(Input::Wait);
+        }
+        let positions: Vec<(i32, i32)> = g
+            .def
+            .entities
+            .iter()
+            .filter(|e| e.ai == Ai::Hostile && e.alive())
+            .map(|e| (e.x, e.y))
+            .collect();
+        let unique: HashSet<(i32, i32)> = positions.iter().copied().collect();
+        assert_eq!(
+            positions.len(),
+            unique.len(),
+            "монстры встали в одну клетку: {:?}",
+            positions
+        );
     }

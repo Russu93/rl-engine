@@ -1578,7 +1578,7 @@ entity soul     Soul     <span class="nu">24 8</span>  item</pre>
       <tr><td>Условие победы collect / kill</td><td>victory</td><td><span class="badge">шаг 2</span></td></tr>
       <tr><td>Обзор (FOV) с приглушением</td><td>fov, Game</td><td><span class="badge">шаг 8</span></td></tr>
       <tr><td>Бой: bump-to-attack, урон atk − def</td><td>Game::step, Entity</td><td><span class="badge">шаг 6</span></td></tr>
-      <tr><td>«Жадный» AI врагов</td><td>Ai::Hostile</td><td><span class="badge">шаг 8</span></td></tr>
+      <tr><td>AI врагов: обход стен по пути к игроку</td><td>Ai::Hostile</td><td><span class="badge">шаг 8</span></td></tr>
       <tr><td>Подбор предметов</td><td>is_item</td><td><span class="badge">шаг 6</span></td></tr>
       <tr><td>HUD: полосы, журнал, подсказки</td><td>ui::ProgressBar, KeyHints</td><td><span class="badge">шаг 8</span></td></tr>
       <tr><td>Меню, пауза, справка, диалоги</td><td>ui::Menu, ui::Dialog</td><td><span class="badge">шаг 8</span></td></tr>
@@ -1705,6 +1705,13 @@ entity soul     Soul     <span class="nu">24 8</span>  item</pre>
           <code>sound/</code>): крупнейший файл движка уменьшился с 1806 до ~740
           строк. Публичный API не изменился — реэкспорты в <code>mod.rs</code>;
           документация rustdoc собирается без варнингов.</li>
+      <li><strong>Умный AI врагов.</strong> Враги с <code>Ai::Hostile</code> больше
+          не застревают за стеной: каждый ход строится поле расстояний от игрока
+          (поиск в ширину по проходимым клеткам), и монстр шагает к игроку
+          <strong>в обход стен</strong>. Раньше был один «жадный» шаг, и упершись
+          в стену монстр ждал, пока игрок сам придёт. Запасной вариант (когда обход
+          не найден) тоже научился пробовать вторую ось. На одну клетку монстры
+          по-прежнему не стекаются.</li>
       <li>Пример: <code>examples/ashen_crypt.rgl</code> +
           <code>examples/ashen_crypt.lua</code> — «Пепельный Склеп»: демо всех
           возможностей волны (тема inferno, три зоны поверхностей, все 12 событий

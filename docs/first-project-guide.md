@@ -290,7 +290,7 @@ ok: 'Crypt of the Bone King' — 30x12, 5 tiles, 8 entities, victory=KillAllHost
 | Условие победы `collect` / `kill` | `victory` | ✅ шаг 2 |
 | Обзор (FOV) с приглушением исследованного | `fov`, `Game` | ✅ шаг 8 |
 | Бой: bump-to-attack, урон `atk − def` (мин. 1) | `Game::step`, `Entity` | ✅ шаг 6 |
-| «Жадный» AI врагов | `Ai::Hostile` | ✅ шаг 8 |
+| AI врагов: обход стен по пути к игроку | `Ai::Hostile` | ✅ шаг 8 |
 | Подбор предметов | `is_item` | ✅ шаг 6 |
 | HUD: полосы, журнал, подсказки | `ui::ProgressBar`, `KeyHints` | ✅ шаг 8 |
 | Главное меню, пауза, справка, финальные диалоги | `ui::Menu`, `ui::Dialog` | ✅ шаг 8 |

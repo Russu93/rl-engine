@@ -14,7 +14,7 @@ use crate::sound::Sfx;
 use crate::term::Input;
 use crate::tile::TileDef;
 use crate::ui;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Минимальная ширина экрана (чтобы HUD и меню помещались даже на малых картах).
 pub(super) const MIN_SCREEN_W: usize = 64;
@@ -24,6 +24,30 @@ pub(super) const HUD_H: usize = 7;
 /// Максимум раундов отложенных скриптовых событий за одно событие
 /// (защита от цепочек `on_despawn → despawn → on_despawn → ...`).
 const MAX_SCRIPT_EVENT_ROUNDS: usize = 32;
+
+/// Порядок обхода соседей: сначала горизонталь, потом вертикаль.
+///
+/// Порядок фиксированный: при равных вариантах хода монстр выбирает первого
+/// из них, поэтому поведение детерминировано (и при равенстве монстр
+/// предпочитает шагать по горизонтали — как и в прежнем жадном AI).
+const DIRECTIONS: [(i32, i32); 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)];
+
+/// Глубина поиска пути монстром: максимальное расстояние от игрока (в клетках),
+/// на котором монстр ещё «чувствует» игрока и идёт к нему в обход стен.
+/// Дальше монстр откатывается к прежнему жадному шагу.
+pub(super) const CHASE_MAX_DIST: i32 = 24;
+
+/// Потолок клеток, которые обходит поиск пути за один ход.
+///
+/// Обход в ширину линеен по площади карты, но ограничение не даёт ходу
+/// монстров разрастаться на картах в десятки тысяч клеток.
+const CHASE_MAX_CELLS: usize = 4096;
+
+/// Поле погони: расстояние от игрока до каждой достижимой клетки.
+///
+/// Клетки за пределом [`CHASE_MAX_DIST`] (или недостижимые из-за стен) в поле
+/// отсутствуют — для них монстр использует жадный шаг.
+pub(super) type ChaseField = HashMap<(i32, i32), i32>;
 
 /// Условие победы в игре.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -638,9 +662,13 @@ impl Game {
 
     /// Ход всех враждебных сущностей.
     ///
-    /// Простой «жадный» AI: если монстр уже рядом с игроком (расстояние
-    /// Манхэттена = 1) — атакует; иначе делает один шаг в сторону игрока
-    /// (сначала по X, потом по Y), если целевая клетка свободна.
+    /// AI ищет путь к игроку **в обход стен**: за ход строится одно поле
+    /// расстояний от игрока (обход в ширину), а каждый монстр шагает в соседнюю
+    /// клетку, ближайшую к игроку. Благодаря этому враг больше не замирает у
+    /// стены, пока игрок не войдет в комнату, а выходит к нему сам.
+    ///
+    /// Если путь не найден (монстр слишком далеко, обход занят другим врагом
+    /// или до игрока нет проходимой дороги), монстр делает прежний жадный шаг.
     fn monster_turn(&mut self) {
         let pi = self.player_index();
         // Собираем индексы всех живых враждебных сущностей (кроме игрока).
@@ -650,7 +678,11 @@ impl Game {
                 e.alive() && !e.is_player && !e.is_item && e.ai == Ai::Hostile
             })
             .collect();
-
+        if hostiles.is_empty() {
+            return;
+        }
+        // Одно поле погони на весь ход: его переиспользуют все монстры.
+        let field = self.chase_field(pi);
         for i in hostiles {
             // Монстр мог погибнуть в этом же ходе (например, от ловушки) —
             // пропускаем его.
@@ -666,33 +698,141 @@ impl Game {
                 (e.x, e.y)
             };
             // Расстояние Манхэттена: |dx| + |dy|.
-            let dist = (ex - px).abs() + (ey - py).abs();
             // Если монстр уже рядом — бьёт игрока и не двигается.
-            if dist == 1 {
+            if (ex - px).abs() + (ey - py).abs() == 1 {
                 self.attack(i, pi);
                 continue;
             }
-            // Иначе делаем один жадный шаг к игроку: сначала по X, потом по Y.
-            let mut dx = 0i32;
-            let mut dy = 0i32;
-            if (px - ex).abs() >= (py - ey).abs() && px != ex {
-                dx = if px > ex { 1 } else { -1 };
-            } else if py != ey {
-                dy = if py > ey { 1 } else { -1 };
-            }
-            // Двигаемся, только если целевая клетка свободна.
-            if dx != 0 {
-                let nx = ex + dx;
-                if self.cell_free_for_monster(nx, ey) {
-                    self.def.entities[i].x = nx;
-                }
-            } else if dy != 0 {
-                let ny = ey + dy;
-                if self.cell_free_for_monster(ex, ny) {
-                    self.def.entities[i].y = ny;
-                }
+            // Сначала шаг в обход стен, иначе — жадный шаг к игроку.
+            if !self.step_along_chase(i, &field) {
+                self.step_greedy(i);
             }
         }
+    }
+
+    /// Строит поле погони: расстояние от игрока до каждой достижимой клетки.
+    ///
+    /// Обход в ширину от позиции игрока по **проходимым** клеткам: стены
+    /// обходятся, поэтому в поле есть путь и вокруг комнаты. Ограничен
+    /// [`CHASE_MAX_DIST`] и [`CHASE_MAX_CELLS`].
+    ///
+    /// Занятые существами клетки в обходе не учитываются: расчистить место
+    /// монстр пробует уже на шаге ([`step_along_chase`](Self::step_along_chase)),
+    /// а не на этапе поиска — иначе поле дырало бы от каждого стоящего врага.
+    pub(super) fn chase_field(&self, player_index: usize) -> ChaseField {
+        let mut field: ChaseField = HashMap::new();
+        let (px, py) = {
+            let p = &self.def.entities[player_index];
+            (p.x, p.y)
+        };
+        field.insert((px, py), 0);
+        let mut frontier = vec![(px, py)];
+        let mut dist = 1i32;
+        while dist <= CHASE_MAX_DIST && !frontier.is_empty() && field.len() < CHASE_MAX_CELLS {
+            let mut next: Vec<(i32, i32)> = Vec::new();
+            for &(x, y) in &frontier {
+                for &(dx, dy) in &DIRECTIONS {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if field.contains_key(&(nx, ny)) {
+                        continue;
+                    }
+                    if !self.def.map.walkable(&self.def.tiles, nx, ny) {
+                        continue;
+                    }
+                    field.insert((nx, ny), dist);
+                    next.push((nx, ny));
+                }
+            }
+            frontier = next;
+            dist += 1;
+        }
+        field
+    }
+
+    /// Шаг монстра по полю погони: в соседнюю клетку, ближайшую к игроку.
+    ///
+    /// Возвращает `true`, если монстр сдвинулся. `false` — если поля для его
+    /// клетки нет (слишком далеко от игрока) или все «улучшающие» соседи заняты.
+    fn step_along_chase(&mut self, i: usize, field: &ChaseField) -> bool {
+        let (ex, ey) = {
+            let e = &self.def.entities[i];
+            (e.x, e.y)
+        };
+        // Вне поля погони монстр игрок «не чувствует» — выходим к жадному шагу.
+        let Some(&here) = field.get(&(ex, ey)) else {
+            return false;
+        };
+        if here <= 0 {
+            return false;
+        }
+        // Лучший свободный сосед, чьё расстояние до игрока меньше текущего.
+        // Обход в фиксированном порядке: при равных расстояниях побеждает
+        // первый найденный (горизонталь).
+        let mut best: Option<(i32, i32, i32)> = None;
+        for &(dx, dy) in &DIRECTIONS {
+            let (nx, ny) = (ex + dx, ey + dy);
+            let Some(&d) = field.get(&(nx, ny)) else {
+                continue;
+            };
+            if d >= here || !self.cell_free_for_monster(nx, ny) {
+                continue;
+            }
+            if best.map_or(true, |(_, _, best_d)| d < best_d) {
+                best = Some((nx, ny, d));
+            }
+        }
+        match best {
+            Some((nx, ny, _)) => {
+                self.def.entities[i].x = nx;
+                self.def.entities[i].y = ny;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Жадный шаг к игроку — запасной вариант, когда обходной путь не найден.
+    ///
+    /// Пробуем главную ось (ту, где разрыв больше; при равенстве — горизонталь),
+    /// а если она заблокирована — вторую. Раньше монстр при упоре в стену
+    /// просто стоял на месте.
+    fn step_greedy(&mut self, i: usize) -> bool {
+        let (ex, ey) = {
+            let e = &self.def.entities[i];
+            (e.x, e.y)
+        };
+        let (px, py) = {
+            let e = &self.def.entities[self.player_index()];
+            (e.x, e.y)
+        };
+        let gx: i32 = if px != ex {
+            if px > ex { 1 } else { -1 }
+        } else {
+            0
+        };
+        let gy: i32 = if py != ey {
+            if py > ey { 1 } else { -1 }
+        } else {
+            0
+        };
+        // Главная ось — где разрыв больше; при равенстве приоритет у X.
+        let (first, second) = if gx.abs() >= gy.abs() {
+            ((gx, 0), (0, gy))
+        } else {
+            ((0, gy), (gx, 0))
+        };
+        for &(dx, dy) in &[first, second] {
+            if dx == 0 && dy == 0 {
+                continue;
+            }
+            let (nx, ny) = (ex + dx, ey + dy);
+            if self.cell_free_for_monster(nx, ny) {
+                self.def.entities[i].x = nx;
+                self.def.entities[i].y = ny;
+                return true;
+            }
+        }
+        false
     }
 
     /// Проверяет условия окончания игры после хода.
