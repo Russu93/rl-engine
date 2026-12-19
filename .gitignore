@@ -1,0 +1,5 @@
+/target
+# build artifacts produced by `rlc build`
+tiny_dungeon
+*.rlpack
+.DS_Store

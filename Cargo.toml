@@ -1,0 +1,20 @@
+[package]
+name = "rl-engine"
+version = "0.1.0"
+edition = "2021"
+description = "Minimal text-based roguelike engine: asset packer + game compiler (rlc)"
+license = "PolyForm-Noncommercial-1.0.0"
+
+[lib]
+name = "rl_engine"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rlc"
+path = "src/bin/rlc.rs"
+
+[dependencies]
+crossterm = "0.29"
+
+# Keep generated game crates out of this package's workspace tree.
+[workspace]

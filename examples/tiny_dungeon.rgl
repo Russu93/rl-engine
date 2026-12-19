@@ -1,0 +1,49 @@
+# tiny_dungeon.rgl — пример игры на движке rl_engine
+# Соберите её командой:  rlc build examples/tiny_dungeon.rgl -o tiny_dungeon
+# Или запустите без компиляции: rlc run examples/tiny_dungeon.rgl
+#
+# Цель: собрать всё золото ($), не погибнув от гоблинов (g).
+
+game "Tiny Dungeon"
+size 40 15
+vision 6
+victory collect
+
+msg "Вы спускаетесь в крошечное подземелье."
+msg "Соберите всё золото и останьтесь живы."
+
+tile floor   .  gray       walk see
+tile wall    #  dark_gray  solid opaque
+tile hero    @  yellow     walk see
+tile goblin  g  red        walk see
+tile gold    $  gold       walk see
+
+map {
+"########################################"
+"#..........###..........###............#"
+"#..@.......###.......$..###.....g......#"
+"#..........###....g.....###............#"
+"#.......$..###..........###.........$..#"
+"#..........###..........###............#"
+"#####.############.##############.######"
+"#......................................#"
+"#####.############.##############.######"
+"#............###...........###.........#"
+"#............###...........###.........#"
+"#...$........###....g......###....g....#"
+"#............###........$..###......$..#"
+"#............###...........###.........#"
+"########################################"
+}
+
+entity hero   Hero   3 2   hp 14 atk 4 def 1 player
+entity goblin Goblin 18 3  hp 4  atk 2 def 0 hostile
+entity goblin Goblin 32 2  hp 4  atk 2 def 0 hostile
+entity goblin Goblin 20 11 hp 4  atk 2 def 0 hostile
+entity goblin Goblin 34 11 hp 4  atk 2 def 0 hostile
+entity gold   Gold   8 4   item
+entity gold   Gold   21 2  item
+entity gold   Gold   36 4  item
+entity gold   Gold   4 11  item
+entity gold   Gold   24 12 item
+entity gold   Gold   36 12 item

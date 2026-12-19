@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>rl-engine — Летопись Движка</title>
+  <meta name="description" content="Документация движка текстовых рогаликов rl-engine в стиле ретро-RPG">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚔️</text></svg>">
+</head>
+<body>
+
+  <!-- CRT-оверлей: сканлайны и виньетка -->
+  <div class="crt-overlay" aria-hidden="true"></div>
+
+  <!-- Загрузочный экран -->
+  <div id="boot-screen" class="boot-screen">
+    <div class="boot-inner">
+      <pre class="boot-logo">
+╔═══════════════════════════════════╗
+║   ⚔  R L - E N G I N E  ⚔        ║
+║   летопись движка · v0.1.2        ║
+╚═══════════════════════════════════╝</pre>
+      <div class="boot-bar"><div class="boot-bar-fill" id="boot-fill"></div></div>
+      <div class="boot-text" id="boot-text">Загрузка свитков...</div>
+    </div>
+  </div>
+
+  <!-- Основной каркас -->
+  <div class="app" id="app" hidden>
+
+    <!-- Шапка -->
+    <header class="topbar">
+      <button class="burger" id="burger" title="Меню" aria-label="Открыть меню">☰</button>
+      <div class="topbar-title">
+        <span class="sword">⚔</span>
+        <span class="title-text">rl-engine</span>
+        <span class="title-sub">летопись движка</span>
+      </div>
+      <div class="topbar-right">
+        <span class="version-badge">v0.1.2</span>
+        <button class="sound-toggle" id="sound-toggle" title="Звуки интерфейса">🔇</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <!-- Боковая навигация -->
+      <nav class="sidebar" id="sidebar" aria-label="Навигация по документации">
+        <div class="sidebar-title">🗺 Карта подземелья</div>
+        <ul class="nav-list" id="nav-list"><!-- генерируется из content.js --></ul>
+        <div class="sidebar-footer">
+          <div class="hp-row">
+            <span class="hp-label">HP</span>
+            <span class="hp-bar"><span class="hp-fill" id="hp-fill"></span></span>
+          </div>
+          <div class="sidebar-hint">страница прочитана на <span id="read-percent">0%</span></div>
+        </div>
+      </nav>
+      <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
+
+      <!-- Контент страницы -->
+      <main class="content" id="content" tabindex="-1"><!-- генерируется --></main>
+    </div>
+
+    <!-- Нижняя панель-подсказка -->
+    <footer class="keyhints">
+      <span class="keyhint"><b>[↑↓]</b> разделы</span>
+      <span class="keyhint"><b>[Enter]</b> открыть</span>
+      <span class="keyhint"><b>[M]</b> меню</span>
+      <span class="keyhint"><b>[S]</b> звук</span>
+      <span class="keyhint copyright">© гильдия NLP-Core-Team · PolyForm Noncommercial 1.0.0</span>
+    </footer>
+  </div>
+
+  <script src="js/content.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>

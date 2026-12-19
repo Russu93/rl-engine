@@ -1,0 +1,439 @@
+//! Парсер языка описания игр `.rgl` (roguelike game).
+//!
+//! `.rgl` — это простой построчный формат: каждая директива начинается с
+//! ключевого слова (`game`, `size`, `tile`, `map`, `entity` и т.д.). Строки,
+//! начинающиеся с `#`, считаются комментариями.
+//!
+//! Пример:
+//! ```text
+//! game "Tiny Dungeon"
+//! size 40 15
+//! vision 6
+//! victory collect
+//!
+//! tile floor   .  gray       walk see
+//! tile wall    #  dark_gray  solid opaque
+//! tile hero    @  yellow     walk see
+//! tile goblin  g  red        walk see
+//! tile gold    $  gold       walk see
+//!
+//! map {
+//! "########################################"
+//! "#....................................#"
+//! "#..@...................g.............#"
+//! "#....................$...............#"
+//! "########################################"
+//! }
+//!
+//! entity hero   Hero    3 2  hp 12 atk 3 def 1 player
+//! entity goblin Goblin 24 2  hp 4  atk 2 def 0 hostile
+//! entity gold   Gold   21 3  item
+//! ```
+
+use crate::entity::{Ai, Entity};
+use crate::game::{GameDef, Victory};
+use crate::map::GameMap;
+use crate::tile::{color_by_name, TileDef};
+
+/// Разбирает исходник `.rgl` в структуру [`GameDef`].
+///
+/// Возвращает ошибку с человекочитаемым сообщением, если синтаксис нарушен или
+/// не хватает обязательных директив (`size`, `map`, хотя бы один `player`).
+pub fn parse(source: &str) -> Result<GameDef, String> {
+    let lines: Vec<&str> = source.lines().collect();
+
+    // Накапливаем данные по мере разбора строк.
+    let mut name = String::from("Untitled");
+    let mut width: Option<usize> = None;
+    let mut height: Option<usize> = None;
+    let mut vision: i32 = 6; // радиус обзора по умолчанию
+    let mut victory = Victory::CollectAllItems; // условие победы по умолчанию
+    let mut tiles: Vec<TileDef> = Vec::new();
+    let mut map_rows: Option<Vec<String>> = None;
+    let mut entities: Vec<Entity> = Vec::new();
+    let mut player_id: Option<u32> = None;
+    let mut intro: Vec<String> = Vec::new();
+
+    let mut i = 0usize;
+    while i < lines.len() {
+        let raw = lines[i];
+        let line = raw.trim();
+        i += 1;
+        // Пропускаем пустые строки и комментарии.
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        // Разбиваем строку на токены (учитывая кавычки).
+        let tokens = tokenize(line);
+        if tokens.is_empty() {
+            continue;
+        }
+        // Первая токена — ключевое слово директивы.
+        match tokens[0].as_str() {
+            "game" => {
+                if tokens.len() < 2 {
+                    return Err("expected: game \"<name>\"".into());
+                }
+                name = tokens[1].clone();
+            }
+            "size" => {
+                if tokens.len() < 3 {
+                    return Err("expected: size <width> <height>".into());
+                }
+                width = tokens[1].parse().ok();
+                height = tokens[2].parse().ok();
+                if width.is_none() || height.is_none() {
+                    return Err("size: width/height must be integers".into());
+                }
+            }
+            "vision" => {
+                if tokens.len() < 2 {
+                    return Err("expected: vision <radius>".into());
+                }
+                vision = tokens[1]
+                    .parse()
+                    .map_err(|_| "vision: radius must be an integer")?;
+            }
+            "victory" => {
+                // Условие победы: collect (собрать предметы) или kill (убить врагов).
+                victory = match tokens.get(1).map(|s| s.as_str()) {
+                    Some("collect") => Victory::CollectAllItems,
+                    Some("kill") => Victory::KillAllHostiles,
+                    _ => return Err("victory: expected 'collect' or 'kill'".into()),
+                };
+            }
+            "msg" => {
+                // msg "текст" — строка стартового журнала. Остальные токены
+                // склеиваем через пробел, чтобы текст мог содержать пробелы.
+                if tokens.len() >= 2 {
+                    intro.push(tokens[1..].join(" "));
+                }
+            }
+            "tile" => {
+                // Описание типа клетки.
+                let t = parse_tile(&tokens)?;
+                tiles.push(t);
+            }
+            "map" => {
+                // Блочная форма: `map {` ... `}`, где каждая строка карты —
+                // в двойных кавычках. Читаем до закрывающей `}`.
+                let mut rows = Vec::new();
+                loop {
+                    if i >= lines.len() {
+                        return Err("unterminated map block".into());
+                    }
+                    let l = lines[i].trim();
+                    i += 1;
+                    if l == "}" {
+                        break; // конец блока карты
+                    }
+                    // Пропускаем пустые строки и комментарии внутри блока.
+                    if l.is_empty() || l.starts_with('#') {
+                        continue;
+                    }
+                    // Снимаем обрамляющие кавычки, если они есть.
+                    let row = strip_quotes(l);
+                    rows.push(row);
+                }
+                map_rows = Some(rows);
+            }
+            "entity" => {
+                // Сущность на карте. id присваивается по порядку (1-based).
+                let (e, is_player) =
+                    parse_entity(&tokens, entities.len() as u32 + 1, &tiles)?;
+                // Запоминаем id игрока (должен быть ровно один).
+                if is_player {
+                    player_id = Some(e.id);
+                }
+                entities.push(e);
+            }
+            other => {
+                return Err(format!("unknown directive '{}'", other));
+            }
+        }
+    }
+
+    // --- Финальные проверки обязательных полей ---
+    let width = width.ok_or("missing 'size' directive")?;
+    let height = height.ok_or("missing 'size' directive")?;
+    let map_rows = map_rows.ok_or("missing 'map' block")?;
+    if tiles.is_empty() {
+        return Err("no tiles defined".into());
+    }
+    let player_id = player_id.ok_or("no entity marked 'player'")?;
+
+    // Строим карту из ASCII-строк и приводим её к объявленному размеру.
+    let map = GameMap::from_rows(&map_rows, &tiles);
+    let map = normalize_map(map, width, height, &tiles);
+
+    Ok(GameDef {
+        name,
+        width,
+        height,
+        vision_radius: vision,
+        tiles,
+        map,
+        entities,
+        player_id,
+        victory,
+        intro,
+    })
+}
+
+/// Разбирает директиву `tile <id> <символ> <цвет> [walk|solid] [see|opaque]`.
+fn parse_tile(tokens: &[String]) -> Result<TileDef, String> {
+    if tokens.len() < 5 {
+        return Err("tile: expected: tile <id> <symbol> <color> [walk|solid] [see|opaque]".into());
+    }
+    let id = tokens[1].clone();
+    // Символ — первый символ токена (ожидаем один печатный символ).
+    let symbol = tokens[2]
+        .chars()
+        .next()
+        .ok_or("tile: empty symbol")?;
+    // Цвет разбираем по имени; неизвестное имя — ошибка.
+    let color = color_by_name(&tokens[3])
+        .ok_or_else(|| format!("tile: unknown color '{}'", tokens[3]))?;
+    // Флаги поведения. По умолчанию тайл проходим и прозрачен.
+    let mut walkable = true;
+    let mut transparent = true;
+    for t in &tokens[4..] {
+        match t.as_str() {
+            "walk" => walkable = true,
+            "solid" => walkable = false,
+            "see" => transparent = true,
+            "opaque" => transparent = false,
+            other => return Err(format!("tile: unknown flag '{}'", other)),
+        }
+    }
+    Ok(TileDef {
+        symbol,
+        color,
+        walkable,
+        transparent,
+        name: id,
+    })
+}
+
+/// Определяет индекс тайла по строке: сначала как число, потом как имя.
+///
+/// Возвращает `None`, если тайл с таким именем/индексом не найден.
+fn resolve_tile(s: &str, tiles: &[TileDef]) -> Option<u16> {
+    // Сначала пробуем разобрать как числовой индекс.
+    if let Ok(n) = s.parse::<usize>() {
+        if n < tiles.len() {
+            return Some(n as u16);
+        }
+    }
+    // Затем ищем по имени тайла.
+    tiles
+        .iter()
+        .position(|t| t.name == s)
+        .map(|i| i as u16)
+}
+
+/// Разбирает директиву `entity <тайл> <имя> <x> <y> [флаги...]`.
+///
+/// Возвращает сущность и признак «это игрок» (чтобы вызывающий код запомнил
+/// `player_id`).
+fn parse_entity(
+    tokens: &[String],
+    id: u32,
+    tiles: &[TileDef],
+) -> Result<(Entity, bool), String> {
+    if tokens.len() < 5 {
+        return Err(
+            "entity: expected: entity <tile_id|tile_name> <name> <x> <y> [hp N] [atk N] [def N] [player] [item] [hostile]"
+                .into(),
+        );
+    }
+    // Тайл можно указать именем или числовым индексом.
+    let tile_id = resolve_tile(&tokens[1], tiles)
+        .ok_or_else(|| format!("entity: unknown tile '{}'", tokens[1]))?;
+    let name = tokens[2].clone();
+    let x: i32 = tokens[3]
+        .parse()
+        .map_err(|_| "entity: x must be an integer")?;
+    let y: i32 = tokens[4]
+        .parse()
+        .map_err(|_| "entity: y must be an integer")?;
+
+    // Значения по умолчанию для характеристик.
+    let mut hp = 1i32;
+    let mut max_hp = 1i32;
+    let mut attack = 0i32;
+    let mut defense = 0i32;
+    let mut is_player = false;
+    let mut is_item = false;
+    let mut ai = Ai::Static;
+
+    // Разбираем именованные флаги после координат.
+    let mut k = 5;
+    while k < tokens.len() {
+        match tokens[k].as_str() {
+            "hp" => {
+                hp = tokens
+                    .get(k + 1)
+                    .and_then(|v| v.parse().ok())
+                    .ok_or("entity: hp needs a value")?;
+                max_hp = hp; // max_hp по умолчанию равен hp
+                k += 2;
+            }
+            "max_hp" => {
+                max_hp = tokens
+                    .get(k + 1)
+                    .and_then(|v| v.parse().ok())
+                    .ok_or("entity: max_hp needs a value")?;
+                k += 2;
+            }
+            "atk" | "attack" => {
+                attack = tokens
+                    .get(k + 1)
+                    .and_then(|v| v.parse().ok())
+                    .ok_or("entity: atk needs a value")?;
+                k += 2;
+            }
+            "def" | "defense" => {
+                defense = tokens
+                    .get(k + 1)
+                    .and_then(|v| v.parse().ok())
+                    .ok_or("entity: def needs a value")?;
+                k += 2;
+            }
+            "player" => {
+                is_player = true;
+                k += 1;
+            }
+            "item" => {
+                is_item = true;
+                k += 1;
+            }
+            "hostile" => {
+                ai = Ai::Hostile;
+                k += 1;
+            }
+            other => return Err(format!("entity: unknown flag '{}'", other)),
+        }
+    }
+
+    let e = Entity {
+        id,
+        tile: tile_id,
+        x,
+        y,
+        hp,
+        max_hp,
+        attack,
+        defense,
+        name,
+        is_player,
+        is_item,
+        ai,
+    };
+    Ok((e, is_player))
+}
+
+/// Разбивает строку на токены по пробелам, уважая двойные кавычки.
+///
+/// Кавычки нужны для значений с пробелами (например, `game "My Game"`).
+/// Сами кавычки в токены не попадают.
+fn tokenize(line: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false; // находимся ли внутри кавычек
+    let mut has_token = false; // накоплен ли текущий токен
+    for ch in line.chars() {
+        match ch {
+            // Кавычка переключает режим «в кавычках / вне кавычек».
+            '"' => {
+                in_quotes = !in_quotes;
+                has_token = true;
+            }
+            // Пробел вне кавычек завершает текущий токен.
+            c if c.is_whitespace() && !in_quotes => {
+                if has_token {
+                    tokens.push(std::mem::take(&mut cur));
+                    has_token = false;
+                }
+            }
+            // Обычный символ — добавляем к текущему токену.
+            c => {
+                cur.push(c);
+                has_token = true;
+            }
+        }
+    }
+    if has_token {
+        tokens.push(cur);
+    }
+    tokens
+}
+
+/// Снимает обрамляющие двойные кавычки со строки, если они есть.
+fn strip_quotes(s: &str) -> String {
+    let t = s.trim();
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        t[1..t.len() - 1].to_string()
+    } else {
+        t.to_string()
+    }
+}
+
+/// Приводит карту к объявленным `width`/`height`, добирая недостающие клетки
+/// первым проходимым тайлом (пол).
+///
+/// Это нужно, чтобы строки карты могли быть короче объявленной ширины, а
+/// сетка всё равно соответствовала директиве `size`.
+fn normalize_map(map: GameMap, width: usize, height: usize, tiles: &[TileDef]) -> GameMap {
+    // Тайл-заполнитель: первый проходимый (обычно пол), иначе тайл 0.
+    let fill = tiles
+        .iter()
+        .position(|t| t.walkable)
+        .unwrap_or(0) as u16;
+    let mut out = GameMap::new(width, height, fill);
+    // Копируем исходные клетки в пределах их размеров.
+    for y in 0..height.min(map.height) {
+        for x in 0..width.min(map.width) {
+            out.set(x as i32, y as i32, map.tile_at(x as i32, y as i32));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_minimal_game() {
+        // Собираем минимальный .rgl из строк (чтобы избежать проблем с
+        // raw-строками, содержащими кавычки и решётки).
+        let src = [
+            "game \"Test\"",
+            "size 5 4",
+            "vision 4",
+            "tile floor . gray walk see",
+            "tile wall  # dark_gray solid opaque",
+            "tile hero  @ yellow walk see",
+            "tile goblin g red walk see",
+            "tile gold  $ gold walk see",
+            "map {",
+            "\"#####\"",
+            "\"#@.($\"",
+            "\"#..g#\"",
+            "\"#####\"",
+            "}",
+            "entity hero Hero 1 1 hp 10 atk 3 def 1 player",
+            "entity gold Gold 3 1 item",
+        ]
+        .join("\n");
+        let def = parse(&src).expect("parse");
+        // Проверяем, что все поля разобраны корректно.
+        assert_eq!(def.name, "Test");
+        assert_eq!(def.width, 5);
+        assert_eq!(def.height, 4);
+        assert_eq!(def.tiles.len(), 5);
+        assert_eq!(def.entities.len(), 2);
+        assert_eq!(def.player_id, 1);
+    }
+}
