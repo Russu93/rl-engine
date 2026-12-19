@@ -43,6 +43,7 @@ target/release/rlc         # компилятор рогаликов
 
 | Команда | Что делает |
 |---|---|
+| `rlc new <name> [DIR]` | создаёт скелет нового проекта (`.rgl` + `.lua`) |
 | `rlc check <game.rgl>` | проверяет синтаксис и печатает сводку (размер, тайлы, сущности) |
 | `rlc run <game.rgl>` | разбирает, упаковывает и **сразу запускает** игру (без бинарника) |
 | `rlc pack <game.rgl> -o OUT.rlpack` | только собирает бинарный архив ресурсов |
@@ -60,7 +61,7 @@ target/release/rlc         # компилятор рогаликов
 
 ```bash
 ./target/release/rlc check examples/tiny_dungeon.rgl
-# ok: 'Tiny Dungeon' — 40x15, 5 tiles, 11 entities, victory=CollectAllItems
+# ok: 'Tiny Dungeon' — 40x15, 5 tiles, 11 entities, victory=CollectAllItems, script=none
 ```
 
 Запустите без компиляции — быстрый способ поиграть и посмотреть интерфейс:
@@ -81,6 +82,15 @@ target/release/rlc         # компилятор рогаликов
 
 ```bash
 ./tiny_dungeon
+```
+
+Хотите сразу **свой** проект? `rlc new` раскладывает готовый скелет —
+рабочий `.rgl` с комнатой и сущностями, `game.lua` с примерами обработчиков
+событий и `README.md` с инструкцией. Занятую папку не затирает:
+
+```bash
+./target/release/rlc new mygame mygame/
+./target/release/rlc run mygame/mygame.rgl
 ```
 
 ---
@@ -105,7 +115,7 @@ target/release/rlc         # компилятор рогаликов
 |---|---|
 | `cargo: command not found` | Rust не установлен или `PATH` не содержит `~/.cargo/bin` |
 | Игра не запускается, экран мигает | запуск без TTY (например, `./tiny_dungeon < /dev/null`); нужен интерактивный терминал |
-| `unknown directive '...'` | опечатка в директиве; допустимы: `game`, `size`, `vision`, `victory`, `msg`, `tile`, `map`, `entity`, `script` |
+| `unknown directive '...'` | опечатка в директиве; допустимы: `game`, `size`, `vision`, `victory`, `theme`, `msg`, `tile`, `map`, `entity`, `script` |
 | `tile: unknown color '...'` | неизвестное имя цвета; список — в [Кодексе](rgl-language.md#доступные-цвета) |
 | `missing 'size' directive` / `missing 'map' block` | не хватает обязательных директив |
 | `no entity marked 'player'` | ровно одна сущность должна иметь флаг `player` |

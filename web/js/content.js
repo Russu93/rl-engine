@@ -32,12 +32,12 @@ const PAGES = [
       <tr><td>Зависимости</td><td><code>crossterm</code> (raw-режим и клавиши) + <code>mlua</code> (встроенный Lua 5.4)</td></tr>
       <tr><td>Рендер</td><td>собственный ANSI truecolor-слой (<code>ScreenBuffer</code>)</td></tr>
       <tr><td>Формат описания игры</td><td><code>.rgl</code> — построчные директивы</td></tr>
-      <tr><td>Формат ресурсов</td><td><code>.rlpack</code> — бинарный архив (магия <code>RLPK</code>)</td></tr>
-      <tr><td>Компилятор</td><td><code>rlc</code> — build / pack / run / check</td></tr>
-      <tr><td>Интерфейс</td><td>меню, пауза, справка, диалоги, HUD-полосы (модуль <code>ui</code>)</td></tr>
-      <tr><td>Звук</td><td>процедурные 8-bit эффекты без зависимостей (модуль <code>sound</code>)</td></tr>
-      <tr><td>Скрипты</td><td>игровая логика на Lua 5.4 во встроенной VM (модуль <code>script</code>)</td></tr>
-      <tr><td>Тесты</td><td><code>cargo test</code> — парсер, pack, логика, скрипты, рендер, экраны</td></tr>
+      <tr><td>Формат ресурсов</td><td><code>.rlpack</code> — бинарный архив (магия <code>RLPK</code>, версия 3)</td></tr>
+      <tr><td>Компилятор</td><td><code>rlc</code> — new / build / pack / run / check</td></tr>
+      <tr><td>Интерфейс</td><td>меню, пауза, справка, диалоги, HUD-полосы, цветовые темы (модуль <code>ui</code>)</td></tr>
+      <tr><td>Звук</td><td>процедурные 8-bit эффекты без зависимостей, раздельные громкости (модуль <code>sound</code>)</td></tr>
+      <tr><td>Скрипты</td><td>игровая логика на Lua 5.4 во встроенной VM с песочницей (модуль <code>script</code>)</td></tr>
+      <tr><td>Тесты</td><td><code>cargo test</code> — парсер, pack, логика, скрипты, рендер, экраны, песочница, headless-симуляция</td></tr>
       <tr><td>Лицензия</td><td>PolyForm Noncommercial 1.0.0</td></tr>
     </table></div>
 
@@ -177,6 +177,7 @@ target/release/rlc         <span class="cm"># компилятор рогали�
     <h2>Шаг 2. Команды компилятора rlc</h2>
     <div class="table-wrap"><table>
       <tr><th>Команда</th><th>Что делает</th></tr>
+      <tr><td><code>rlc new &lt;name&gt; [DIR]</code></td><td>создаёт скелет нового проекта (<code>.rgl</code> + <code>.lua</code>)</td></tr>
       <tr><td><code>rlc check &lt;game.rgl&gt;</code></td><td>проверяет синтаксис и печатает сводку</td></tr>
       <tr><td><code>rlc run &lt;game.rgl&gt;</code></td><td>разбирает, упаковывает и <strong>сразу запускает</strong> игру</td></tr>
       <tr><td><code>rlc pack &lt;game.rgl&gt; -o OUT.rlpack</code></td><td>только собирает бинарный архив ресурсов</td></tr>
@@ -191,7 +192,7 @@ target/release/rlc         <span class="cm"># компилятор рогали�
     <div class="code-block">
       <div class="code-head"><span>bash</span><button class="code-copy">копировать</button></div>
       <pre><code>./target/release/rlc check examples/tiny_dungeon.rgl
-<span class="cm"># ok: 'Tiny Dungeon' — 40x15, 5 tiles, 11 entities, victory=CollectAllItems</span></code></pre>
+<span class="cm"># ok: 'Tiny Dungeon' — 40x15, 5 tiles, 11 entities, victory=CollectAllItems, script=none</span></code></pre>
     </div>
     <p>Запустите без компиляции — быстрый способ поиграть и посмотреть интерфейс:</p>
     <div class="code-block">
@@ -204,6 +205,14 @@ target/release/rlc         <span class="cm"># компилятор рогали�
       <pre><code>./target/release/rlc build examples/tiny_dungeon.rgl -o tiny_dungeon
 <span class="cm"># built: tiny_dungeon (assets: tiny_dungeon.rlpack)</span>
 ./tiny_dungeon</code></pre>
+    </div>
+    <p>Хотите сразу <strong>свой</strong> проект? <code>rlc new</code> раскладывает готовый
+    скелет — рабочий <code>.rgl</code> с комнатой и сущностями, <code>game.lua</code> с
+    примерами обработчиков событий и <code>README.md</code>. Занятую папку не затирает:</p>
+    <div class="code-block">
+      <div class="code-head"><span>bash</span><button class="code-copy">копировать</button></div>
+      <pre><code>./target/release/rlc new mygame mygame/
+./target/release/rlc run mygame/mygame.rgl</code></pre>
     </div>
 
     <h2>Что делает rlc build под капотом</h2>
@@ -223,7 +232,7 @@ target/release/rlc         <span class="cm"># компилятор рогали�
       <tr><th>Симптом</th><th>Причина и решение</th></tr>
       <tr><td><code>cargo: command not found</code></td><td>Rust не установлен или PATH не содержит <code>~/.cargo/bin</code></td></tr>
       <tr><td>Игра не запускается, экран мигает</td><td>запуск без TTY; нужен интерактивный терминал</td></tr>
-      <tr><td><code>unknown directive</code></td><td>опечатка в директиве; допустимы: game, size, vision, victory, msg, tile, map, entity</td></tr>
+      <tr><td><code>unknown directive</code></td><td>опечатка в директиве; допустимы: game, size, vision, victory, theme, msg, tile, map, entity, script</td></tr>
       <tr><td><code>tile: unknown color</code></td><td>неизвестное имя цвета; список — в <a href="#/rgl-language">Кодексе</a></td></tr>
       <tr><td><code>missing 'size' / 'map'</code></td><td>не хватает обязательных директив</td></tr>
       <tr><td><code>no entity marked 'player'</code></td><td>ровно одна сущность должна иметь флаг <code>player</code></td></tr>
@@ -270,14 +279,15 @@ target/release/rlc         <span class="cm"># компилятор рогали�
       <tr><td><code>size &lt;w&gt; &lt;h&gt;</code></td><td>размер карты в клетках</td><td><span class="badge blood">да</span></td></tr>
       <tr><td><code>vision &lt;радиус&gt;</code></td><td>радиус обзора игрока</td><td>нет (по умолчанию 6)</td></tr>
       <tr><td><code>victory collect | kill</code></td><td>условие победы</td><td>нет (по умолчанию collect)</td></tr>
+      <tr><td><code>theme &lt;night|day|inferno&gt;</code></td><td>цветовая тема интерфейса</td><td>нет (по умолчанию night)</td></tr>
       <tr><td><code>msg "&lt;текст&gt;"</code></td><td>строка стартового журнала</td><td>нет</td></tr>
-      <tr><td><code>tile &lt;id&gt; &lt;символ&gt; &lt;цвет&gt; [флаги]</code></td><td>тип клетки</td><td><span class="badge blood">да</span></td></tr>
+      <tr><td><code>tile &lt;id&gt; &lt;символ&gt; &lt;цвет&gt; [флаги]</code></td><td>тип клетки (включая поверхность)</td><td><span class="badge blood">да</span></td></tr>
       <tr><td><code>map { ... }</code></td><td>блок с картой</td><td><span class="badge blood">да</span></td></tr>
       <tr><td><code>entity &lt;тайл&gt; &lt;имя&gt; &lt;x&gt; &lt;y&gt; [флаги]</code></td><td>сущность на карте</td><td><span class="badge blood">да</span></td></tr>
       <tr><td><code>script "&lt;файл.lua&gt;"</code></td><td>Lua-скрипт игровой логики</td><td>нет</td></tr>
     </table></div>
 
-    <h2>Мир: game, size, vision, victory, msg</h2>
+    <h2>Мир: game, size, vision, victory, theme, msg</h2>
     <h3>game "&lt;название&gt;"</h3>
     <p>Название используется в заголовке окна и для имени бинарника (латиницей;
     <code>rlc</code> превращает его в slug: пробелы → <code>_</code>).</p>
@@ -296,6 +306,21 @@ target/release/rlc         <span class="cm"># компилятор рогали�
       <li><code>kill</code> — уничтожить <strong>всех враждебных</strong> сущностей (<code>hostile</code>).</li>
     </ul>
 
+    <h3>theme &lt;night|day|inferno&gt;</h3>
+    <p>Цветовая тема интерфейса: фон игрового экрана, меню и диалогов, цвет «золота»
+    (рамки, заголовки) и «камня» (разделители HUD). Встроенные пресеты:</p>
+    <div class="table-wrap"><table>
+      <tr><th>Тема</th><th>Настроение</th></tr>
+      <tr><td><code>night</code></td><td>тёмно-синяя ночь (по умолчанию)</td></tr>
+      <tr><td><code>day</code></td><td>светлый пергамент</td></tr>
+      <tr><td><code>inferno</code></td><td>тёмно-багровая «преисподняя»</td></tr>
+    </table></div>
+    <div class="code-block">
+      <div class="code-head"><span>пример</span></div>
+      <pre>theme inferno</pre>
+    </div>
+    <p>Неизвестное имя — ошибка компиляции со списком допустимых тем.</p>
+
     <h3>msg "&lt;текст&gt;"</h3>
     <p>Строки стартового журнала — показываются внизу экрана при запуске партии.
     Может быть сколько угодно.</p>
@@ -304,7 +329,7 @@ target/release/rlc         <span class="cm"># компилятор рогали�
     <p>Тайл — «кирпичик» подземелья: как клетка выглядит и как себя ведёт.</p>
     <div class="code-block">
       <div class="code-head"><span>синтаксис</span></div>
-      <pre>tile &lt;id&gt; &lt;символ&gt; &lt;цвет&gt; [walk|solid] [see|opaque]</pre>
+      <pre>tile &lt;id&gt; &lt;символ&gt; &lt;цвет&gt; [walk|solid] [see|opaque] [stone|soft|wet]</pre>
     </div>
     <div class="table-wrap"><table>
       <tr><th>Элемент</th><th>Смысл</th></tr>
@@ -313,12 +338,23 @@ target/release/rlc         <span class="cm"># компилятор рогали�
       <tr><td><code>&lt;цвет&gt;</code></td><td>имя цвета из таблицы ниже</td></tr>
       <tr><td><code>walk</code> / <code>solid</code></td><td>проходимость (по умолчанию walk)</td></tr>
       <tr><td><code>see</code> / <code>opaque</code></td><td>прозрачность для обзора (по умолчанию see)</td></tr>
+      <tr><td><code>stone</code> / <code>soft</code> / <code>wet</code></td><td>поверхность клетки: от неё зависит звук шага (по умолчанию stone)</td></tr>
+    </table></div>
+    <p>Флаги можно перечислять в любом порядке.</p>
+
+    <div class="table-wrap"><table>
+      <tr><th>Поверхность</th><th>Звук шага</th><th>Примеры</th></tr>
+      <tr><td><code>stone</code></td><td>обычный «тук»</td><td>камень, плитка, земля</td></tr>
+      <tr><td><code>soft</code></td><td>приглушённый</td><td>мох, песок, трава</td></tr>
+      <tr><td><code>wet</code></td><td>«мокрый»/чавкающий</td><td>вода, грязь, лава</td></tr>
     </table></div>
 
     <div class="code-block">
       <div class="code-head"><span>пример</span></div>
-      <pre>tile floor   .  gray       walk see
+      <pre>tile floor   .  gray       walk see  stone
 tile wall    #  dark_gray  solid opaque
+tile moss    ,  green      walk see  soft
+tile water   ~  blue       walk see  wet
 tile hero    @  yellow     walk see
 tile goblin  g  red        walk see
 tile gold    $  gold       walk see</pre>
@@ -405,7 +441,7 @@ entity gold   Gold   21 3  item</pre>
     <ul>
       <li>путь разрешается относительно каталога, где лежит <code>.rgl</code>;</li>
       <li>допустима ровно одна директива <code>script</code> на игру;</li>
-      <li>скрипт вшивается в <code>.rlpack</code> (формат v2) и в нативный бинарник.</li>
+      <li>скрипт вшивается в <code>.rlpack</code> (формат v2+) и в нативный бинарник.</li>
     </ul>
     <div class="callout gold">
       <div class="callout-icon">🔮</div>
@@ -420,6 +456,8 @@ entity gold   Gold   21 3  item</pre>
       <tr><td><code>expected: game "&lt;name&gt;"</code></td><td>после game нет названия</td></tr>
       <tr><td><code>size: width/height must be integers</code></td><td>size с нечисловыми значениями</td></tr>
       <tr><td><code>victory: expected 'collect' or 'kill'</code></td><td>неизвестное условие победы</td></tr>
+      <tr><td><code>expected: theme &lt;night|day|inferno&gt;</code></td><td>после theme нет имени темы</td></tr>
+      <tr><td><code>theme: unknown theme '...'</code></td><td>неизвестное имя темы</td></tr>
       <tr><td><code>tile: unknown flag</code></td><td>опечатка во флаге тайла</td></tr>
       <tr><td><code>entity: unknown tile</code></td><td>тайл с таким именем не объявлен</td></tr>
       <tr><td><code>unterminated map block</code></td><td>не хватает <code>}</code> у блока map</td></tr>
@@ -455,13 +493,14 @@ entity gold   Gold   21 3  item</pre>
       <div class="code-head"><span>rust</span><button class="code-copy">копировать</button></div>
       <pre><code><span class="kw">use</span> rl_engine::{
     run, run_from_pack, Game, GameDef,      <span class="cm">// игровой цикл и описание</span>
-    Color, TileDef,                          <span class="cm">// тайлы и цвета</span>
+    Color, Surface, TileDef,                 <span class="cm">// тайлы, цвета, поверхности</span>
     GameMap,                                 <span class="cm">// сетка подземелья</span>
     Ai, Entity,                              <span class="cm">// сущности и поведение</span>
     Input, ScreenBuffer,                     <span class="cm">// ввод и буфер экрана</span>
     draw_frame, Align, Dialog, DialogResult, <span class="cm">// UI: рамки, диалоги</span>
     FrameStyle, KeyHints, Label, Menu,       <span class="cm">// UI: меню, лейблы</span>
     MenuResult, ProgressBar, Rect, Size,     <span class="cm">// UI: компоновка</span>
+    Theme,                                   <span class="cm">// UI: цветовые темы</span>
 };</code></pre>
     </div>
     <p>Модули: <code>tile</code>, <code>map</code>, <code>entity</code>, <code>fov</code>,
@@ -480,6 +519,7 @@ entity gold   Gold   21 3  item</pre>
       <tr><td><code>victory</code></td><td>Victory</td><td>условие победы</td></tr>
       <tr><td><code>intro</code></td><td>Vec&lt;String&gt;</td><td>стартовые строки журнала</td></tr>
       <tr><td><code>script</code></td><td>Option&lt;String&gt;</td><td>исходник Lua-скрипта игровой логики (директива <code>script</code>)</td></tr>
+      <tr><td><code>theme</code></td><td>ui::Theme</td><td>цветовая тема интерфейса (директива <code>theme</code>)</td></tr>
     </table></div>
 
     <h3>Victory</h3>
@@ -496,16 +536,31 @@ entity gold   Gold   21 3  item</pre>
       <tr><td><code>color</code></td><td>Color</td><td>цвет символа</td></tr>
       <tr><td><code>walkable</code></td><td>bool</td><td>можно ли ходить</td></tr>
       <tr><td><code>transparent</code></td><td>bool</td><td>проходит ли обзор</td></tr>
+      <tr><td><code>surface</code></td><td>Surface</td><td>поверхность клетки (звук шага)</td></tr>
       <tr><td><code>name</code></td><td>String</td><td>имя тайла</td></tr>
     </table></div>
 
     <div class="code-block">
       <div class="code-head"><span>rust</span><button class="code-copy">копировать</button></div>
-      <pre><code><span class="kw">let</span> floor = TileDef::new(<span class="st">'.'</span>, Color::new(<span class="nu">150</span>, <span class="nu">150</span>, <span class="nu">150</span>), <span class="st">"floor"</span>);
+      <pre><code><span class="kw">use</span> rl_engine::{Color, Surface, TileDef};
+
+<span class="kw">let</span> floor = TileDef::new(<span class="st">'.'</span>, Color::new(<span class="nu">150</span>, <span class="nu">150</span>, <span class="nu">150</span>), <span class="st">"floor"</span>);
 <span class="kw">let</span> wall = TileDef::new(<span class="st">'#'</span>, Color::new(<span class="nu">105</span>, <span class="nu">105</span>, <span class="nu">105</span>), <span class="st">"wall"</span>)
     .walkable(<span class="kw">false</span>)
-    .transparent(<span class="kw">false</span>);</code></pre>
+    .transparent(<span class="kw">false</span>);
+<span class="kw">let</span> moss = TileDef::new(<span class="st">','</span>, Color::new(<span class="nu">95</span>, <span class="nu">215</span>, <span class="nu">95</span>), <span class="st">"moss"</span>)
+    .surface(Surface::Soft); <span class="cm">// приглушённый звук шага</span></code></pre>
     </div>
+
+    <h3>Surface — поверхность клетки</h3>
+    <div class="table-wrap"><table>
+      <tr><th>Вариант</th><th>.rgl-флаг</th><th>Звук шага</th></tr>
+      <tr><td><code>Stone</code> (по умолчанию)</td><td><code>stone</code></td><td><code>Sfx::Step</code></td></tr>
+      <tr><td><code>Soft</code></td><td><code>soft</code></td><td><code>Sfx::StepSoft</code></td></tr>
+      <tr><td><code>Wet</code></td><td><code>wet</code></td><td><code>Sfx::StepWet</code></td></tr>
+    </table></div>
+    <p>Методы: <code>Surface::name()</code> — читаемое имя, <code>Surface::by_name()</code> —
+    разбор имени из <code>.rgl</code>/pack.</p>
 
     <h2>GameMap — сетка подземелья</h2>
     <div class="table-wrap"><table>
@@ -545,7 +600,8 @@ entity gold   Gold   21 3  item</pre>
       <tr><td><code>game.turn</code></td><td>номер текущего хода</td></tr>
       <tr><td><code>game.over</code> / <code>game.won</code></td><td>игра завершена / победой</td></tr>
       <tr><td><code>game.player()</code></td><td>ссылка на сущность игрока</td></tr>
-      <tr><td><code>game.step(input)</code></td><td>один полный ход</td></tr>
+      <tr><td><code>game.step(input)</code></td><td>один полный ход (игрок → монстры → обзор → итог)</td></tr>
+      <tr><td><code>game.on_key(input)</code></td><td>хук ввода: породить событие скрипта <code>on_key</code></td></tr>
       <tr><td><code>game.drain_sfx()</code></td><td>забрать и очистить очередь звуковых событий шага</td></tr>
       <tr><td><code>game.say(msg)</code></td><td>добавить сообщение в журнал (для экранного слоя)</td></tr>
       <tr><td><code>game.build_screen()</code></td><td>собрать ScreenBuffer без ввода-вывода</td></tr>
@@ -554,11 +610,14 @@ entity gold   Gold   21 3  item</pre>
 
     <h3>Порядок step</h3>
     <ol>
-      <li>Действие игрока (движение / bump-to-attack / подбор / пропуск).</li>
+      <li>Действие игрока (движение / bump-to-attack / подбор / пропуск) — события
+          <code>on_move</code>, <code>on_enter_tile</code>, <code>on_pickup</code>,
+          <code>on_attack</code>, <code>on_kill</code>, <code>on_hurt</code>,
+          <code>on_wait</code>.</li>
       <li>Если игра не закончилась — ход всех Hostile-сущностей.</li>
       <li>Пересчёт обзора от новой позиции игрока.</li>
-      <li>Проверка победы/поражения.</li>
-      <li><code>turn += 1</code>.</li>
+      <li>Проверка победы/поражения — событие <code>on_end</code>.</li>
+      <li><code>turn += 1</code>, затем событие <code>on_turn</code> (если игра продолжается).</li>
     </ol>
 
     <h2>Input — действие из клавиши</h2>
@@ -589,21 +648,25 @@ rl_engine::run_from_pack(bytes: &[u8]) -> Result<(), String>;</code></pre>
     Если плеер не найден, звук молча отключается.</p>
     <div class="table-wrap"><table>
       <tr><th>Тип / функция</th><th>Назначение</th></tr>
-      <tr><td><code>Sfx</code></td><td>пресеты: Step, Pickup, Attack, Hurt, Kill, Victory, Defeat, MenuMove, MenuSelect</td></tr>
+      <tr><td><code>Sfx</code></td><td>пресеты: Step, StepSoft, StepWet, Pickup, Attack, Hurt, Kill, Victory, Defeat, Wait, Spell, MenuMove, MenuSelect</td></tr>
       <tr><td><code>sound::play(sfx)</code></td><td>неблокирующе поставить звук в очередь (в тестах — no-op)</td></tr>
       <tr><td><code>sound::enabled()</code> / <code>set_enabled(on)</code> / <code>toggle()</code></td><td>глобальный выключатель звука</td></tr>
+      <tr><td><code>sound::volume()</code> / <code>set_volume(v)</code></td><td>громкость эффектов (0.0–1.0; set_volume возвращает применённую)</td></tr>
+      <tr><td><code>sound::music_volume()</code> / <code>set_music_volume(v)</code></td><td>громкость музыкального слоя (отдельная от эффектов)</td></tr>
       <tr><td><code>sound::render_wav(notes, volume)</code></td><td>синтез WAV из нот [(частота_Гц, длительность_мс)]</td></tr>
       <tr><td><code>sound::preset(sfx)</code></td><td>ноты пресета</td></tr>
     </table></div>
     <p>Звук отключается переменной окружения <code>RL_SFX=off</code> (или <code>0</code>,
     <code>false</code>, <code>mute</code>, <code>no</code>). В игре клавиша <code>M</code>
-    переключает звук на лету. Очередь с фоном-потоком: игровой цикл не ждёт звук,
-    а переполненные события отбрасываются.</p>
+    переключает звук на лету, <code>-</code>/<code>+</code> — громкость эффектов.
+    Очередь с фоном-потоком: игровой цикл не ждёт звук, а переполненные события
+    отбрасываются.</p>
     <div class="code-block">
       <div class="code-head"><span>rust</span><button class="code-copy">копировать</button></div>
       <pre><code><span class="kw">use</span> rl_engine::sound;
 
 sound::set_enabled(<span class="kw">true</span>);
+sound::set_volume(<span class="nu">0.6</span>);
 sound::play(sound::Sfx::Victory); <span class="cm">// не блокирует игровой цикл</span></code></pre>
     </div>
 
@@ -618,8 +681,9 @@ sound::play(sound::Sfx::Victory); <span class="cm">// не блокирует и
       <tr><td><code>script::Script::fire(event, snap, args)</code></td><td>породить событие (вызвать обработчик)</td></tr>
       <tr><td><code>script::Script::take_commands()</code></td><td>забрать очередь команд от скрипта</td></tr>
       <tr><td><code>script::Command</code></td><td>Say, Sfx, Spawn, Despawn, SetHp, SetAttack, SetDefense</td></tr>
-      <tr><td><code>script::EventArgs</code></td><td>None, Move, Pickup, Attack, Kill, Hurt, End</td></tr>
+      <tr><td><code>script::EventArgs</code></td><td>None, Move, EnterTile, Key, Pickup, Attack, Kill, Despawn, Hurt, End</td></tr>
       <tr><td><code>script::WorldSnapshot</code></td><td>снимок состояния для таблицы world</td></tr>
+      <tr><td><code>script::sfx_from_name(name)</code></td><td>имя звука из скрипта → Sfx (None — неизвестное)</td></tr>
     </table></div>
     <p><code>Game</code> сам дёргает <code>fire_script</code> в нужный момент партии;
     вручную это нужно только при собственной интеграции.</p>
@@ -638,6 +702,19 @@ sound::play(sound::Sfx::Victory); <span class="cm">// не блокирует и
 <span class="cm">// Рендер тоже можно проверить без терминала:</span>
 <span class="kw">let</span> buf = game.build_screen();
 <span class="kw">let</span> ansi = rl_engine::term::buffer_to_ansi(&amp;buf);</code></pre>
+    </div>
+    <p>Готовая песочница — <code>game::simulate</code>: прогоняет партию с ботом и
+    возвращает итог (для интеграционных тестов и балансировки):</p>
+    <div class="code-block">
+      <div class="code-head"><span>rust</span><button class="code-copy">копировать</button></div>
+      <pre><code><span class="kw">use</span> rl_engine::{game, GameDef};
+<span class="kw">use</span> rl_engine::term::Input;
+
+<span class="kw">let</span> def: GameDef = <span class="cm">/* ... */</span>;
+<span class="kw">let</span> report = game::simulate(&amp;def, |_g| Input::Right, <span class="nu">200</span>);
+<span class="cm">// report.turns — сыграно ходов, report.over / report.won — исход,</span>
+<span class="cm">// report.log — последние записи журнала</span>
+<span class="kw">assert!</span>(report.turns &lt;= <span class="nu">200</span>);</code></pre>
     </div>
 
     <p>
@@ -672,7 +749,7 @@ sound::play(sound::Sfx::Victory); <span class="cm">// не блокирует и
       <div class="code-head"><span>поток</span></div>
       <pre>.rgl (мир) ──► script "logic.lua" ──► парсер ──► GameDef.script
                                                   │
-.rlpack (v2, скрипт внутри) ◄─────────────────────┘
+.rlpack (v2+, скрипт внутри) ◄─────────────────────┘
                                                   │
                               Game: событие ──► fire_script("on_*")
                                                   │
@@ -683,7 +760,7 @@ sound::play(sound::Sfx::Victory); <span class="cm">// не блокирует и
     <ol>
       <li>Директива <code>script "logic.lua"</code> подключает файл (путь — относительно
           самого <code>.rgl</code>).</li>
-      <li>Скрипт вшивается в <code>.rlpack</code> (формат v2) и в бинарник.</li>
+      <li>Скрипт вшивается в <code>.rlpack</code> (формат v2+) и в бинарник.</li>
       <li>Движок порождает <strong>события</strong> и вызывает одноимённые функции скрипта.</li>
       <li>Скрипт <strong>складывает команды</strong> в очередь, а движок применяет их после
           возврата обработчика.</li>
@@ -714,13 +791,45 @@ sound::play(sound::Sfx::Victory); <span class="cm">// не блокирует и
       <tr><td>начало игры</td><td><code>on_start</code></td><td><code>world</code></td></tr>
       <tr><td>конец полного хода</td><td><code>on_turn</code></td><td><code>world</code></td></tr>
       <tr><td>игрок сдвинулся</td><td><code>on_move</code></td><td><code>world, x, y</code></td></tr>
+      <tr><td>игрок вступил на клетку</td><td><code>on_enter_tile</code></td><td><code>world, имя_тайла, x, y</code></td></tr>
+      <tr><td>игрок пропустил ход</td><td><code>on_wait</code></td><td><code>world</code></td></tr>
+      <tr><td>нажата клавиша</td><td><code>on_key</code></td><td><code>world, имя_клавиши</code></td></tr>
       <tr><td>подобран предмет</td><td><code>on_pickup</code></td><td><code>world, имя_предмета, x, y</code></td></tr>
       <tr><td>атака</td><td><code>on_attack</code></td><td><code>world, атакующий, цель, урон</code></td></tr>
       <tr><td>сущность погибла</td><td><code>on_kill</code></td><td><code>world, имя_жертвы, x, y</code></td></tr>
+      <tr><td>сущность убрана скриптом</td><td><code>on_despawn</code></td><td><code>world, id, имя</code></td></tr>
       <tr><td>игрок получил урон</td><td><code>on_hurt</code></td><td><code>world, урон, атакующий</code></td></tr>
       <tr><td>игра закончилась</td><td><code>on_end</code></td><td><code>world, won</code></td></tr>
     </table></div>
-    <p>Неопределённый обработчик — не ошибка: событие просто проходит мимо.</p>
+    <p>Неопределённый обработчик — не ошибка: событие просто проходит мимо. Имена
+    событий и порядок их срабатывания стабильны:</p>
+    <div class="code-block">
+      <div class="code-head"><span>порядок</span></div>
+      <pre>on_start
+   │
+   ▼
+ход: on_key (любая клавиша) ──► on_move ──► on_enter_tile / on_pickup /
+     on_attack ──► on_kill / on_hurt   (пропуск хода: on_wait)
+     (ход монстров: снова on_attack ──► on_kill / on_hurt)
+   │
+   ▼
+on_end (если партия окончена)  ──►  on_turn (в конце хода, если игра идёт)</pre>
+    </div>
+
+    <h3>Имена клавиш в on_key</h3>
+    <p><code>on_key</code> видит <strong>все</strong> нажатия — до остальной обработки,
+    включая клавиши, не тратящие ход:</p>
+    <div class="table-wrap"><table>
+      <tr><th>Имя</th><th>Клавиши</th></tr>
+      <tr><td><code>up</code> / <code>down</code> / <code>left</code> / <code>right</code></td><td>стрелки и <code>h j k l</code></td></tr>
+      <tr><td><code>wait</code></td><td><code>.</code> или <code>5</code></td></tr>
+      <tr><td><code>confirm</code> / <code>back</code></td><td><code>Enter</code> / пробел, <code>Esc</code> / <code>Backspace</code></td></tr>
+      <tr><td><code>quit</code></td><td><code>q</code>, <code>Ctrl-C</code></td></tr>
+      <tr><td><code>char:&lt;символ&gt;</code></td><td>любая печатная клавиша (например, <code>char:f</code>)</td></tr>
+    </table></div>
+    <p>Буквенные команды (заклинания, подсказки, инвентарь) удобно вешать именно на
+    <code>on_key</code> с префиксом <code>char:</code> — такие клавиши не двигают героя
+    и не тратят ход, поэтому обработчик может безопасно менять состояние скрипта.</p>
 
     <h2>Таблица world</h2>
     <div class="table-wrap"><table>
@@ -751,7 +860,7 @@ sound::play(sound::Sfx::Victory); <span class="cm">// не блокирует и
       <tr><td><code>world.tile(x, y)</code></td><td>имя тайла в клетке (<code>nil</code> — вне карты)</td></tr>
       <tr><td><code>world.walkable(x, y)</code></td><td>проходима ли клетка</td></tr>
       <tr><td><code>world.say(msg)</code></td><td>строка в игровой журнал</td></tr>
-      <tr><td><code>world.sfx(name)</code></td><td>звук: step, pickup, attack, hurt, kill, victory, defeat, menu_move, menu_select</td></tr>
+      <tr><td><code>world.sfx(name)</code></td><td>звук: step, step_soft, step_wet, pickup, attack, hurt, kill, victory, defeat, wait, spell, menu_move, menu_select</td></tr>
       <tr><td><code>world.spawn(spec)</code></td><td>создать сущность (обязательны <code>tile</code>, <code>x</code>, <code>y</code>)</td></tr>
       <tr><td><code>world.despawn(id)</code></td><td>убрать сущность</td></tr>
       <tr><td><code>world.set_hp(id, hp)</code></td><td>изменить здоровье</td></tr>
@@ -761,6 +870,11 @@ sound::play(sound::Sfx::Victory); <span class="cm">// не блокирует и
     <p>Поля <code>spawn</code>: <code>tile</code>, <code>x</code>, <code>y</code> обязательны;
     <code>name</code>, <code>hp</code> (1), <code>max_hp</code>, <code>attack</code> (0),
     <code>defense</code> (0), <code>hostile</code> (false), <code>item</code> (false) — нет.</p>
+    <p>💡 <code>step_soft</code> / <code>step_wet</code> — варианты шага по мягкой и
+    влажной поверхности; движок сам подбирает звук шага по поверхности тайла
+    (<code>soft</code> / <code>wet</code> / <code>stone</code> во флагах <code>tile</code>),
+    а скрипт может воспроизвести их намеренно — например, для эха или подсказки
+    игроку.</p>
 
     <h2>Команды: почему не «здесь и сейчас»</h2>
     <p>Вызовы <code>say</code>, <code>spawn</code>, <code>set_hp</code>… <strong>накапливаются
@@ -769,11 +883,15 @@ sound::play(sound::Sfx::Victory); <span class="cm">// не блокирует и
     состояние мира остаётся согласованным.</p>
 
     <h2>Безопасность</h2>
+    <p>Скрипт — чужой код в процессе игры, поэтому у VM есть четыре ограничителя:</p>
     <div class="table-wrap"><table>
       <tr><th>Защита</th><th>Механизм</th></tr>
       <tr><td>Ошибки обработчиков</td><td>pcall-семантика: ошибка уходит в журнал, партия продолжается</td></tr>
       <tr><td>Бесконечные циклы</td><td>хук по инструкциям VM: &gt; 10 млн инструкций — обработчик прерывается</td></tr>
       <tr><td>Жор памяти</td><td>лимит состояния Lua — 16 МиБ</td></tr>
+      <tr><td>Песочница</td><td>VM не открывает библиотеки <code>io</code>/<code>os</code>/<code>debug</code>, а имена
+          <code>require</code>, <code>load</code>, <code>loadstring</code>, <code>dofile</code> принудительно
+          обнуляются — у скрипта нет пути к файловой системе и процессу</td></tr>
     </table></div>
 
     <h2>Пример: script_demo.lua</h2>
@@ -832,6 +950,34 @@ end</pre>
 ./target/release/rlc build examples/script_demo.rgl -o script_demo &amp;&amp; ./script_demo</pre>
     </div>
 
+    <h2>Модульный стиль</h2>
+    <p>Обработчики обязаны быть <strong>глобальными</strong> (так VM их находит), а всё
+    остальное лучше делать <code>local</code>: состояние партии, вспомогательные функции,
+    константы. Так скрипт похож на модуль с приватной начинкой и тонким слоем публичных
+    обработчиков — глобальное пространство VM не засоряется:</p>
+    <div class="code-block">
+      <div class="code-head"><span>lua</span></div>
+      <pre><span class="cm">-- состояние партии: локальная таблица уровня модуля</span>
+<span class="kw">local</span> state = { kills = <span class="nu">0</span>, spell_charges = <span class="nu">3</span> }
+
+<span class="cm">-- помощники: локальные функции (событиями не являются)</span>
+<span class="kw">local function</span> cell_free(world, x, y)
+    <span class="kw">for</span> i = <span class="nu">1</span>, #world.entities <span class="kw">do</span>
+        <span class="kw">local</span> e = world.entities[i]
+        <span class="kw">if</span> e.x == x <span class="kw">and</span> e.y == y <span class="kw">then return false end</span>
+    <span class="kw">end</span>
+    <span class="kw">return true</span>
+<span class="kw">end</span>
+
+<span class="cm">-- «публичный интерфейс»: глобальные обработчики = имена событий</span>
+<span class="kw">function</span> on_kill(world, victim, x, y)
+    state.kills = state.kills + <span class="nu">1</span>
+<span class="kw">end</span></pre>
+    </div>
+    <p>Полноценный пример такого стиля — все 12 событий и весь API мира — в
+    <code>examples/ashen_crypt.lua</code> («Пепельный Склеп»: тема inferno, зоны
+    поверхностей, босс с яростью, заклинание с лимитом зарядов).</p>
+
     <div class="callout">
       <div class="callout-icon">💡</div>
       <p><strong>Подсказка гильдии:</strong> обработчик должен быть <strong>глобальной</strong>
@@ -859,8 +1005,9 @@ end</pre>
     </div>
 
     <p>Модуль <code>rl_engine::ui</code> — набор строительных блоков для ретро-RPG
-    интерфейсов. Все виджеты рисуют в <code>ScreenBuffer</code>, не зависят от
-    терминала и легко тестируются headless.</p>
+    интерфейсов: компоновка, рамки, лейблы, меню, диалоги, полосы прогресса,
+    подсказки клавиш и цветовые темы. Все виджеты рисуют в <code>ScreenBuffer</code>,
+    не зависят от терминала и легко тестируются headless.</p>
 
     <h2>Палитра ui::palette</h2>
     <div class="table-wrap"><table>
@@ -875,6 +1022,34 @@ end</pre>
       <tr><td><code>PANEL_BG</code></td><td>(24, 22, 44)</td><td>фон панелей и меню</td></tr>
       <tr><td><code>HIGHLIGHT_BG</code></td><td>(64, 52, 120)</td><td>фон выделенного пункта</td></tr>
     </table></div>
+    <p>Любой цвет можно заменить полями виджета (<code>fg</code>, <code>bg</code>,
+    <code>selected_fg</code>, …) или собрать в цветовую тему.</p>
+
+    <h2>Цветовые темы: ui::Theme</h2>
+    <p><code>Theme</code> — именованный набор цветов интерфейса: фон экрана, панели,
+    выделенный пункт меню, «золото», текст, «камень» и акценты (кровь / мох / мана).
+    Встроенные пресеты задаются директивой <code>theme &lt;имя&gt;</code> в <code>.rgl</code>
+    и окрашивают всё экранное приложение (игровой экран, меню, диалоги):</p>
+    <div class="table-wrap"><table>
+      <tr><th>Тема</th><th>Настроение</th></tr>
+      <tr><td><code>night</code></td><td>тёмно-синяя ночь — цвета <code>palette</code> (по умолчанию)</td></tr>
+      <tr><td><code>day</code></td><td>светлый пергамент, тёмные «чернила»</td></tr>
+      <tr><td><code>inferno</code></td><td>тёмно-багровая, огненные акценты</td></tr>
+    </table></div>
+    <div class="code-block">
+      <div class="code-head"><span>rust</span><button class="code-copy">копировать</button></div>
+      <pre><code><span class="kw">use</span> rl_engine::ui::Theme;
+
+<span class="kw">let</span> theme = Theme::by_name(<span class="st">"inferno"</span>).unwrap_or_default();
+<span class="cm">// theme.night, theme.panel_bg, theme.gold, theme.parchment, ...</span>
+
+<span class="kw">let</span> label = Label::new(<span class="st">"Пепельный Склеп"</span>).fg(theme.gold);
+<span class="cm">// вместо Label::new("...").fg(palette::GOLD)</span></code></pre>
+    </div>
+    <p>Поля темы открыты: можно собрать свою тему и подставить её во все виджеты, не
+    вытаскивая цвета из <code>palette</code> по отдельности. Имена встроенных тем — в
+    <code>Theme::NAMES</code>; разбор по имени — <code>Theme::by_name</code>
+    (регистронезависимо).</p>
 
     <h2>Компоновка: Rect и Size</h2>
     <h3>Rect — прямоугольная область</h3>
@@ -1026,24 +1201,33 @@ draw_frame(&amp;<span class="kw">mut</span> buf, Rect::new(<span class="nu">0</s
 ├── README.md                  <span class="cm"># главная страница летописи</span>
 ├── web/                       <span class="cm"># эта документация (HTML/CSS/JS)</span>
 ├── examples/
-│   ├── tiny_dungeon.rgl       <span class="cm"># пример игры</span>
+│   ├── tiny_dungeon.rgl       <span class="cm"># простой пример игры</span>
 │   ├── script_demo.rgl        <span class="cm"># пример игры со скриптом</span>
-│   └── script_demo.lua        <span class="cm"># Lua-логика для примера</span>
+│   ├── script_demo.lua        <span class="cm"># Lua-логика для примера</span>
+│   ├── ashen_crypt.rgl        <span class="cm"># сложное демо: темы, поверхности, события</span>
+│   └── ashen_crypt.lua        <span class="cm"># Lua-логика демо (все 12 событий)</span>
 ├── src/
 │   ├── lib.rs                 <span class="cm"># публичный API и реэкспорты</span>
-│   ├── tile.rs                <span class="cm"># TileDef, Color, имена цветов</span>
+│   ├── tile.rs                <span class="cm"># TileDef, Color, Surface, имена цветов</span>
 │   ├── map.rs                 <span class="cm"># GameMap (сетка тайлов)</span>
 │   ├── entity.rs              <span class="cm"># Entity, Ai</span>
 │   ├── fov.rs                 <span class="cm"># обзор (Брезенхэм, line-of-sight)</span>
 │   ├── term.rs                <span class="cm"># рендер (ANSI truecolor) и ввод</span>
-│   ├── ui.rs                  <span class="cm"># UI-виджеты: Rect, Menu, Dialog…</span>
-│   ├── game.rs                <span class="cm"># GameDef, Game, цикл, экраны</span>
-│   ├── script.rs              <span class="cm"># Lua-скрипты: VM, события, world-API</span>
 │   ├── pack.rs                <span class="cm"># бинарный формат .rlpack</span>
-│   └── rlc/                   <span class="cm"># компилятор: parser, codegen, build</span>
+│   ├── ui/                    <span class="cm"># layout, frame, theme, widgets/, tests</span>
+│   ├── game/                  <span class="cm"># state, app, screen, sim, tests</span>
+│   ├── script/                <span class="cm"># types, vm (песочница), tests</span>
+│   ├── sound/                 <span class="cm"># presets, player, synth, tests</span>
+│   ├── rlc/                   <span class="cm"># parser, codegen, build, scaffold, CLI</span>
+│   └── bin/
+│       └── rlc.rs             <span class="cm"># точка входа компилятора</span>
 └── tests/
     └── integration.rs         <span class="cm"># сквозной тест на примере игры</span></pre>
     </div>
+    <p>💡 Крупные разделы движка — папки с модулями (<code>ui/</code>, <code>game/</code>,
+    <code>script/</code>, <code>sound/</code>): каждый файл отвечает за одну задачу, а
+    <code>mod.rs</code> реэкспортирует публичные имена, поэтому публичный API не зависит
+    от внутренней раскладки.</p>
 
     <h2>Слои движка</h2>
     <div class="table-wrap"><table>
@@ -1094,7 +1278,7 @@ draw_frame(&amp;<span class="kw">mut</span> buf, Rect::new(<span class="nu">0</s
     <div class="code-block">
       <div class="code-head"><span>раскладка</span></div>
       <pre>magic   "RLPK"            4 байта (сигнатура)
-version u16               версия формата (2)
+version u16               версия формата (3)
 name    u16 длина + utf8  название игры
 width   u16, height u16   размер карты
 vision  i16               радиус обзора
@@ -1107,12 +1291,15 @@ entities u16 количество, затем по каждой:
            attack i16, defense i16, flags u8, name u16+utf8
 player  u16               id сущности-игрока
 intro   u16 количество, затем строки u16+utf8
-script  u8 присутствие (0/1); при 1: u32 длина + utf8 исходника Lua (v2)</pre>
+script  u8 присутствие (0/1); при 1: u32 длина + utf8 исходника Lua (v2)
+theme   u16 длина + utf8 имя цветовой темы (v3)</pre>
     </div>
-    <p>Флаги тайла: бит 0 = <code>walkable</code>, бит 1 = <code>transparent</code>.
+    <p>Флаги тайла: бит 0 = <code>walkable</code>, бит 1 = <code>transparent</code>,
+    биты 2–3 = поверхность (<code>Surface</code>, v3).
     Флаги сущности: бит 0 = <code>player</code>, бит 1 = <code>item</code>, бит 2 = <code>hostile</code>.</p>
-    <p>Читатель принимает версии 1 и 2: пакеты v1 (без скрипта) открываются
-    как раньше, у них <code>script = None</code>.</p>
+    <p>Читатель принимает версии 1–3: пакеты v1 (без скрипта и темы) по-прежнему
+    открываются, у них <code>script = None</code>, тема — <code>night</code>,
+    поверхность — «камень».</p>
 
     <div class="callout blood">
       <div class="callout-icon">⚠️</div>
@@ -1198,12 +1385,23 @@ script  u8 присутствие (0/1); при 1: u32 длина + utf8 исх�
     <p>Подробности API — в <a href="#/scripting">🔮 Книге заклинаний</a>.</p>
 
     <h2>Точки роста</h2>
+    <p>Минимальный движок намеренно простой. Часть идей уже воплощена (темы
+    интерфейса, поверхности и звуки шага, скриптовые события, песочница), куда
+    расширять дальше:</p>
     <ul>
-      <li><strong>Генерация уровней</strong> — процедурные комнаты/коридоры в .rgl;</li>
-      <li><strong>Новые AI</strong> — стрелки, лечение, нейтральные NPC, торговля;</li>
-      <li><strong>Инвентарь и экипировка</strong> — слоты, использование предметов;</li>
-      <li><strong>Несколько этажей</strong> — лестницы и переходы между картами;</li>
-      <li><strong>Сохранения</strong> — сериализация состояния партии.</li>
+      <li><strong>Генерация уровней</strong> — процедурные комнаты/коридоры прямо в .rgl
+          (директива <code>dungeon</code> с семенем);</li>
+      <li><strong>Новые типы сущностей и AI</strong> — стрелки (дальняя атака), лечение,
+          нейтральные NPC, торговля;</li>
+      <li><strong>Инвентарь и экипировка</strong> — слоты, использование предметов с клавиш;</li>
+      <li><strong>Несколько этажей</strong> — лестницы <code>&gt;</code> / <code>&lt;</code>
+          и переходы между картами;</li>
+      <li><strong>Свет</strong> — источники света и динамическое освещение (темы интерфейса
+          уже есть; речь про свет в самой карте);</li>
+      <li><strong>Фоновая музыка</strong> — процедурный музыкальный слой поверх эффектов
+          (громкость музыки уже отделена от громкости эффектов);</li>
+      <li><strong>Сохранения</strong> — сериализация <code>Game</code> (текущий
+          <code>.rlpack</code> уже почти подходит).</li>
     </ul>
 
     <p>
@@ -1341,7 +1539,7 @@ entity soul     Soul     <span class="nu">24 8</span>  item</pre>
     <div class="code-block">
       <div class="code-head"><span>bash</span><button class="code-copy">копировать</button></div>
       <pre>./target/release/rlc check my_game.rgl
-<span class="cm"># ok: 'Crypt of the Bone King' — 30x12, 5 tiles, 8 entities, victory=KillAllHostiles</span></pre>
+<span class="cm"># ok: 'Crypt of the Bone King' — 30x12, 5 tiles, 8 entities, victory=KillAllHostiles, script=none</span></pre>
     </div>
 
     <h2>Шаг 8. Испытываем партию</h2>
@@ -1462,7 +1660,73 @@ entity soul     Soul     <span class="nu">24 8</span>  item</pre>
       <p class="page-subtitle">новые записи добавляются сверху по ходу разработки</p>
     </div>
 
-    <h2>v0.1.5 — «Книга заклинаний» <span class="badge gold">текущая</span></h2>
+    <h2>v0.2 — «Разминка» <span class="badge gold">текущая</span></h2>
+    <h3>Движок</h3>
+    <ul>
+      <li><strong>Поверхности тайлов.</strong> У каждого тайла есть поверхность:
+          <code>stone</code> (камень), <code>soft</code> (мох, песок, трава),
+          <code>wet</code> (вода, лава) — флаги в директиве <code>tile</code>.
+          Звук шага зависит от поверхности: <code>Step</code>, <code>StepSoft</code>,
+          <code>StepWet</code>.</li>
+      <li><strong>Цветовые темы интерфейса.</strong> Директива
+          <code>theme &lt;night|day|inferno&gt;</code>: палитра фона, золота и камня
+          для игрового экрана, меню и диалогов. Пресеты: <code>night</code>
+          (по умолчанию), <code>day</code> (светлый пергамент), <code>inferno</code>
+          (тёмно-багровая).</li>
+      <li><strong>Формат .rlpack v3.</strong> Имя цветовой темы дописывается в конец
+          контейнера; поверхность тайла упакована в биты 2–3 флагов тайла. Читатель
+          принимает версии 1–3: старые пакеты открываются как раньше (тема
+          <code>night</code>, поверхность «камень»).</li>
+      <li><strong>Новые события скрипта.</strong> <code>on_enter_tile</code> (игрок
+          вступил на клетку), <code>on_key</code> (нажата любая клавиша — до остальной
+          обработки), <code>on_wait</code> (игрок пропустил ход),
+          <code>on_despawn</code> (сущность убрана скриптом). Всего событий — 12.</li>
+      <li><strong>Песочница скриптов.</strong> VM обнуляет глобальные имена
+          <code>io</code>, <code>os</code>, <code>debug</code>, <code>require</code>,
+          <code>load</code>, <code>loadstring</code>, <code>dofile</code> — у скрипта
+          нет доступа к файловой системе и процессу.</li>
+      <li><strong>Звук.</strong> Новые эффекты: <code>step_soft</code>,
+          <code>step_wet</code>, <code>wait</code>, <code>spell</code>. Громкости
+          эффектов и музыки разделены: <code>sound::volume</code>/<code>set_volume</code>
+          и <code>sound::music_volume</code>/<code>set_music_volume</code>; в партии
+          клавиши <code>-</code>/<code>+</code> меняют громкость эффектов,
+          <code>M</code> — вкл/выкл звука.</li>
+      <li><strong><code>rlc new &lt;имя&gt; [папка]</code></strong> — скаффолд нового
+          проекта: <code>.rgl</code> с миром, стартовый Lua-скрипт и README.</li>
+      <li><strong>Справка с прокруткой.</strong> Диалог «Управление» прокручивается
+          стрелками ↑↓ (текст справки больше не обрезается на маленьких экранах).</li>
+      <li><strong>Headless-симуляция.</strong> <code>game::simulate(def, bot,
+          max_turns)</code> прогоняет партию без терминала и возвращает
+          <code>SimReport</code> (ходы, исход, хвост журнала) — песочница для тестов
+          и балансировки.</li>
+      <li><strong>Рефакторинг.</strong> <code>game.rs</code>, <code>ui.rs</code>,
+          <code>script.rs</code>, <code>sound.rs</code> разбиты на модули по папкам
+          (<code>game/</code>, <code>ui/</code>, <code>script/</code>,
+          <code>sound/</code>): крупнейший файл движка уменьшился с 1806 до ~740
+          строк. Публичный API не изменился — реэкспорты в <code>mod.rs</code>;
+          документация rustdoc собирается без варнингов.</li>
+      <li>Пример: <code>examples/ashen_crypt.rgl</code> +
+          <code>examples/ashen_crypt.lua</code> — «Пепельный Склеп»: демо всех
+          возможностей волны (тема inferno, три зоны поверхностей, все 12 событий
+          скрипта, весь API мира).</li>
+    </ul>
+    <h3>Документация</h3>
+    <ul>
+      <li><a href="#/rgl-language">Кодекс подземелий</a>: директива <code>theme</code>,
+          флаги поверхностей в <code>tile</code>.</li>
+      <li><a href="#/scripting">Книга заклинаний</a>: новые события, имена клавиш
+          <code>on_key</code>, звуки <code>step_soft</code>/<code>step_wet</code>/
+          <code>wait</code>/<code>spell</code>, песочница.</li>
+      <li><a href="#/architecture">Чердаки башни</a>: карта проекта после
+          рефакторинга, формат <code>.rlpack</code> v3.</li>
+      <li><a href="#/runtime-api">Гримуар рантайма</a>: <code>Surface</code>,
+          <code>Theme</code>, громкости звука, <code>EventArgs</code>,
+          <code>simulate</code>.</li>
+      <li>Веб-документация (<code>web/</code>): обновлены главная, Кодекс, Книга
+          заклинаний, Чердаки, Гримуар и Летопись.</li>
+    </ul>
+
+    <h2>v0.1.5 — «Книга заклинаний»</h2>
     <h3>Движок</h3>
     <ul>
       <li><strong>Система скриптинга на Lua.</strong> Новый модуль <strong>script</strong>:

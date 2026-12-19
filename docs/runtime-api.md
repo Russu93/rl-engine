@@ -14,13 +14,14 @@
 ```rust
 use rl_engine::{
     run, run_from_pack, Game, GameDef,      // игровой цикл и описание
-    Color, TileDef,                          // тайлы и цвета
+    Color, Surface, TileDef,                 // тайлы, цвета, поверхности
     GameMap,                                 // сетка подземелья
     Ai, Entity,                              // сущности и поведение
     Input, ScreenBuffer,                     // ввод и буфер экрана
     draw_frame, Align, Dialog, DialogResult, // UI: рамки, диалоги
     FrameStyle, KeyHints, Label, Menu,       // UI: меню, лейблы
     MenuResult, ProgressBar, Rect, Size,     // UI: компоновка
+    Theme,                                   // UI: цветовые темы
 };
 ```
 
@@ -46,6 +47,7 @@ use rl_engine::{
 | `victory` | `Victory` | условие победы |
 | `intro` | `Vec<String>` | стартовые строки журнала |
 | `script` | `Option<String>` | исходник Lua-скрипта игровой логики (директива `script`) |
+| `theme` | `ui::Theme` | цветовая тема интерфейса (директива `theme`) |
 
 ### `Victory`
 
@@ -64,16 +66,30 @@ use rl_engine::{
 | `color` | `Color` | цвет символа |
 | `walkable` | `bool` | можно ли ходить (`false` — стена) |
 | `transparent` | `bool` | проходит ли обзор (`false` — непрозрачно) |
+| `surface` | `Surface` | поверхность клетки (звук шага) |
 | `name` | `String` | имя тайла |
 
 ```rust
-use rl_engine::{Color, TileDef};
+use rl_engine::{Color, Surface, TileDef};
 
 let floor = TileDef::new('.', Color::new(150, 150, 150), "floor");
 let wall = TileDef::new('#', Color::new(105, 105, 105), "wall")
     .walkable(false)
     .transparent(false);
+let moss = TileDef::new(',', Color::new(95, 215, 95), "moss")
+    .surface(Surface::Soft); // приглушённый звук шага
 ```
+
+### `Surface` — поверхность клетки
+
+| Вариант | `.rgl`-флаг | Звук шага |
+|---|---|---|
+| `Stone` (по умолчанию) | `stone` | `Sfx::Step` |
+| `Soft` | `soft` | `Sfx::StepSoft` |
+| `Wet` | `wet` | `Sfx::StepWet` |
+
+Методы: `Surface::name()` — читаемое имя, `Surface::by_name()` — разбор
+имени из `.rgl`/pack.
 
 ### `Color`
 
@@ -144,6 +160,7 @@ let wall = TileDef::new('#', Color::new(105, 105, 105), "wall")
 | `game.over` / `game.won` | игра завершена / победой |
 | `game.player()` | ссылка на сущность игрока |
 | `game.step(input)` | один полный ход (игрок → монстры → обзор → итог) |
+| `game.on_key(input)` | хук ввода: породить событие скрипта `on_key` |
 | `game.drain_sfx()` | забрать и очистить очередь звуковых событий шага |
 | `game.say(msg)` | добавить сообщение в журнал (для экранного слоя) |
 | `game.build_screen()` | собрать `ScreenBuffer` без ввода-вывода |
@@ -151,11 +168,13 @@ let wall = TileDef::new('#', Color::new(105, 105, 105), "wall")
 
 ### Порядок `step`
 
-1. Действие игрока (движение / bump-to-attack / подбор / пропуск).
+1. Действие игрока (движение / bump-to-attack / подбор / пропуск) —
+   события `on_move`, `on_enter_tile`, `on_pickup`, `on_attack`, `on_kill`,
+   `on_hurt`, `on_wait`.
 2. Если игра не закончилась — ход всех `Hostile`-сущностей.
 3. Пересчёт обзора от новой позиции игрока.
-4. Проверка победы/поражения.
-5. `turn += 1`.
+4. Проверка победы/поражения — событие `on_end`.
+5. `turn += 1`, затем событие `on_turn` (если игра продолжается).
 
 ---
 
@@ -191,20 +210,23 @@ let wall = TileDef::new('#', Color::new(105, 105, 105), "wall")
 
 | Тип / функция | Назначение |
 |---|---|
-| `Sfx` | пресеты: `Step`, `Pickup`, `Attack`, `Hurt`, `Kill`, `Victory`, `Defeat`, `MenuMove`, `MenuSelect` |
+| `Sfx` | пресеты: `Step`, `StepSoft`, `StepWet`, `Pickup`, `Attack`, `Hurt`, `Kill`, `Victory`, `Defeat`, `Wait`, `Spell`, `MenuMove`, `MenuSelect` |
 | `sound::play(sfx)` | неблокирующе поставить звук в очередь (в тестах — no-op) |
 | `sound::enabled()` / `set_enabled(on)` / `toggle()` | глобальный выключатель звука |
+| `sound::volume()` / `set_volume(v)` | громкость эффектов (0.0–1.0; `set_volume` возвращает применённую) |
+| `sound::music_volume()` / `set_music_volume(v)` | громкость музыкального слоя (отдельная от эффектов) |
 | `sound::render_wav(notes, volume)` | синтез WAV из нот `[(частота_Гц, длительность_мс)]` |
 | `sound::preset(sfx)` | ноты пресета |
 
 Звук отключается переменной окружения `RL_SFX=off` (или `0`, `false`,
 `mute`, `no`) — читается один раз при первом вызове. В игре клавиша `M`
-переключает звук на лету.
+переключает звук на лету, `-`/`+` — громкость эффектов.
 
 ```rust
 use rl_engine::sound;
 
 sound::set_enabled(true);
+sound::set_volume(0.6);
 sound::play(sound::Sfx::Victory); // не блокирует игровой цикл
 ```
 
@@ -226,8 +248,9 @@ sound::play(sound::Sfx::Victory); // не блокирует игровой ци
 | `script::Script::fire(event, snap, args)` | породить событие (вызвать обработчик) |
 | `script::Script::take_commands()` | забрать очередь команд от скрипта |
 | `script::Command` | команда: `Say`, `Sfx`, `Spawn`, `Despawn`, `SetHp`, `SetAttack`, `SetDefense` |
-| `script::EventArgs` | аргументы события: `None`, `Move`, `Pickup`, `Attack`, `Kill`, `Hurt`, `End` |
+| `script::EventArgs` | аргументы события: `None`, `Move`, `EnterTile`, `Key`, `Pickup`, `Attack`, `Kill`, `Despawn`, `Hurt`, `End` |
 | `script::WorldSnapshot` | снимок состояния для сборки таблицы `world` |
+| `script::sfx_from_name(name)` | имя звука из скрипта → `Sfx` (`None` — неизвестное) |
 
 `Game` сам дёргает `fire_script` в нужный момент партии; вручную это нужно
 только при собственной интеграции.
@@ -245,7 +268,7 @@ sound::play(sound::Sfx::Victory); // не блокирует игровой ци
 
 ```text
 magic   "RLPK"            4 байта
-version u16               версия формата (сейчас 2)
+version u16               версия формата (сейчас 3)
 name    u16 длина + utf8  название игры
 width   u16, height u16   размер карты
 vision  i16               радиус обзора
@@ -259,10 +282,12 @@ entities u16 количество, затем по каждой:
 player  u16               id сущности-игрока
 intro   u16 количество, затем строки u16+utf8
 script  u8 присутствие (0/1); при 1: u32 длина + utf8 исходника Lua (v2)
+theme   u16 длина + utf8 имя цветовой темы (v3)
 ```
 
-Читатель принимает версии 1 и 2: старые пакеты (без скрипта) открываются
-как раньше, у них `GameDef.script = None`.
+Флаги тайла: бит 0 = `walkable`, бит 1 = `transparent`, биты 2–3 =
+поверхность (`Surface`, v3). Читатель принимает версии 1–3: старые пакеты
+открываются как раньше (`GameDef.script = None`, тема `night`).
 
 ---
 
@@ -316,6 +341,20 @@ while !game.over {
 let buf = game.build_screen();
 let ansi = rl_engine::term::buffer_to_ansi(&buf);
 assert!(ansi.contains("\x1b[38;2;"));
+```
+
+Готовая песочница — `game::simulate`: прогоняет партию с ботом и возвращает
+итог (для интеграционных тестов и балансировки):
+
+```rust
+use rl_engine::{game, GameDef};
+use rl_engine::term::Input;
+
+let def: GameDef = /* ... */;
+let report = game::simulate(&def, |_g| Input::Right, 200);
+// report.turns — сыграно ходов, report.over / report.won — исход,
+// report.log — последние записи журнала
+assert!(report.turns <= 200);
 ```
 
 ---

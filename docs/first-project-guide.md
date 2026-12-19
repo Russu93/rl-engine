@@ -211,7 +211,7 @@ entity soul     Soul     24 8  item
 Ожидаемый вывод:
 
 ```text
-ok: 'Crypt of the Bone King' — 30x12, 5 tiles, 8 entities, victory=KillAllHostiles
+ok: 'Crypt of the Bone King' — 30x12, 5 tiles, 8 entities, victory=KillAllHostiles, script=none
 ```
 
 Если что-то не так, `rlc` печатает понятную ошибку (`unknown directive`,
