@@ -48,12 +48,12 @@ pub mod rlc;
 // нужное прямо из корня крейта: `use rl_engine::{GameDef, Game, ...}`.
 
 pub use game::{run, run_from_pack, Game, GameDef};
-pub use tile::{Color, TileDef};
+pub use tile::{Color, Surface, TileDef};
 pub use map::GameMap;
 pub use entity::{Ai, Entity};
 pub use ui::{
     draw_frame, Align, Dialog, DialogResult, FrameStyle, KeyHints, Label, Menu, MenuResult,
-    ProgressBar, Rect, Size,
+    ProgressBar, Rect, Size, Theme,
 };
 pub use sound::Sfx;
 pub use term::{Input, ScreenBuffer};

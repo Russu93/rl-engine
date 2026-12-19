@@ -1,0 +1,429 @@
+//! Экранное приложение: главное меню, пауза, справка, финальные диалоги
+//! и запуск игры в терминале ([`run`] / [`run_from_pack`]).
+//!
+//! Слой переводит ввод клавиш в события состояния игры (модуль `state`)
+//! и рисует кадры через [`ui`](crate::ui) виджеты.
+
+use super::state::{Game, GameDef, HUD_H, MIN_SCREEN_W};
+use crate::pack;
+use crate::sound::{self, Sfx};
+use crate::term::{self, Input, ScreenBuffer, Terminal};
+use crate::ui::{self, Align, Dialog, DialogResult, FrameStyle, Label, Menu, MenuResult, Rect, Size};
+
+// ============================================================================
+//  Экранное приложение: главное меню, пауза, справка, финальные диалоги
+// ============================================================================
+
+/// Куда вернуться из экрана справки по нажатию «Назад».
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HelpBack {
+    MainMenu,
+    Paused,
+}
+
+/// Текущий экран приложения, запущенного через [`run`].
+pub(super) enum Screen {
+    /// Главное меню: новая игра / управление / выход.
+    MainMenu(Menu),
+    /// Экран справки по управлению.
+    Help {
+        back: HelpBack,
+        dialog: Dialog,
+    },
+    /// Идёт партия.
+    Playing,
+    /// Пауза поверх партии.
+    Paused(Menu),
+    /// Игра завершена: победа или поражение.
+    GameOver(Dialog),
+}
+
+/// Что делать игровому циклу после обработки ввода.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Flow {
+    Continue,
+    Exit,
+}
+
+/// Главное меню игры.
+pub(super) fn main_menu() -> Menu {
+    Menu::new("Главное меню")
+        .items(["Новая игра", "Управление", "Выход"])
+        .hint("↑↓ — выбор   Enter — ок   Esc — выход")
+}
+
+/// Меню паузы, открывается по `Esc`/`q` во время партии.
+fn pause_menu() -> Menu {
+    Menu::new("Пауза")
+        .items([
+            "Продолжить",
+            "Начать заново",
+            "Управление",
+            "Выход в меню",
+        ])
+        .hint("↑↓ — выбор   Enter — ок   Esc — продолжить")
+}
+
+/// Диалог справки по управлению.
+fn help_dialog() -> Dialog {
+    Dialog::new("Управление")
+        .line("Стрелки или h j k l — движение и атака")
+        .line("  (толчок в монстра = удар)")
+        .line(". или 5 — пропустить ход")
+        .line("Esc или q — пауза / меню")
+        .line("Enter или пробел — подтвердить выбор")
+        .line("1..9 — быстрый выбор пункта меню")
+        .line("M — включить/выключить звук")
+        .line("- или + — громкость эффектов")
+        .line("↑↓ в этом окне — прокрутка текста")
+        .line("Скрипт: on_start, on_turn, on_move, on_key,")
+        .line("  on_pickup, on_attack, on_kill, on_hurt,")
+        .line("  on_enter_tile, on_wait, on_despawn, on_end")
+        .button("Назад")
+}
+
+/// Диалог окончания партии: победа или поражение.
+fn game_over_dialog(game: &Game) -> Dialog {
+    if game.won {
+        Dialog::new("Победа!")
+            .line("Подземелье покорено!")
+            .line(format!("Ходов: {}", game.turn))
+            .button("Сыграть ещё")
+            .button("В меню")
+    } else {
+        Dialog::new("Поражение")
+            .line("Вы пали в бою...")
+            .line(format!("Ходов: {}", game.turn))
+            .button("Сыграть ещё")
+            .button("В меню")
+    }
+}
+
+/// Звук навигации по меню: сравнение выбранного пункта до и после ввода.
+///
+/// Перемещение — короткий тик, выбор/отмена — подтверждающий блип.
+fn menu_feedback(before: usize, after: usize, result: &MenuResult) {
+    match result {
+        MenuResult::Selected(_) => sound::play(Sfx::MenuSelect),
+        MenuResult::Cancelled => sound::play(Sfx::MenuMove),
+        MenuResult::None => {
+            if before != after {
+                sound::play(Sfx::MenuMove);
+            }
+        }
+    }
+}
+
+/// Звук навигации по диалогу: сравнение выбранной кнопки до и после ввода.
+fn dialog_feedback(before: usize, after: usize, result: &DialogResult) {
+    match result {
+        DialogResult::Button(_) => sound::play(Sfx::MenuSelect),
+        DialogResult::Cancelled => sound::play(Sfx::MenuMove),
+        DialogResult::None => {
+            if before != after {
+                sound::play(Sfx::MenuMove);
+            }
+        }
+    }
+}
+
+/// Обрабатывает один ввод в текущем экране и переключает экраны.
+///
+/// Вынесено отдельно от [`run`], чтобы всю навигацию по меню можно было
+/// тестировать headless, без настоящего терминала.
+///
+/// `original` — чистое описание игры для перезапуска партии: [`Game`] при
+/// игре мутирует свою копию (`def`), поэтому «Начать заново» строит новый
+/// [`Game::new`] из исходного описания.
+pub(super) fn advance(game: &mut Game, original: &GameDef, screen: &mut Screen, input: Input) -> Flow {
+    match screen {
+        // --- Главное меню ---
+        Screen::MainMenu(menu) => {
+            let before = menu.selected;
+            let result = menu.handle_input(input);
+            menu_feedback(before, menu.selected, &result);
+            match result {
+                // Новая игра.
+                MenuResult::Selected(0) => {
+                    *game = Game::new(original.clone());
+                    *screen = Screen::Playing;
+                }
+                // Управление.
+                MenuResult::Selected(1) => {
+                    *screen = Screen::Help {
+                        back: HelpBack::MainMenu,
+                        dialog: help_dialog(),
+                    };
+                }
+                // «Выход» или Esc — закрыть приложение.
+                MenuResult::Selected(_) | MenuResult::Cancelled => return Flow::Exit,
+                MenuResult::None => {}
+            }
+        }
+
+        // --- Справка ---
+        Screen::Help { back, dialog } => {
+            // ↑↓ — прокрутка текста справки: кнопка здесь одна, поэтому
+            // вертикальные клавиши отданы прокрутке, а не выбору кнопки.
+            match input {
+                Input::Up => {
+                    dialog.scroll_by(-1, help_view_rows(game));
+                    return Flow::Continue;
+                }
+                Input::Down => {
+                    dialog.scroll_by(1, help_view_rows(game));
+                    return Flow::Continue;
+                }
+                _ => {}
+            }
+            let before = dialog.selected;
+            let result = dialog.handle_input(input);
+            dialog_feedback(before, dialog.selected, &result);
+            match result {
+                DialogResult::Button(_) | DialogResult::Cancelled => {
+                    *screen = match *back {
+                        HelpBack::MainMenu => Screen::MainMenu(main_menu()),
+                        HelpBack::Paused => Screen::Paused(pause_menu()),
+                    };
+                }
+                DialogResult::None => {}
+            }
+        }
+
+        // --- Игра ---
+        Screen::Playing => {
+            // Хук скрипта: `on_key` видит все клавиши, в том числе не
+            // тратящие ход (буквы, Enter, Esc) — до остальной обработки.
+            game.on_key(input);
+            // M — переключение звука на лету.
+            if let Input::Char('m' | 'M' | 'ь' | 'Ь') = input {
+                let on = sound::toggle();
+                game.say(if on { "Звук включён." } else { "Звук выключен." });
+                if on {
+                    sound::play(Sfx::MenuSelect);
+                }
+            } else if let Input::Char('-' | '_') = input {
+                // Громкость эффектов вниз (шаг 5%).
+                let v = sound::set_volume(sound::volume() - 0.05);
+                game.say(format!("Громкость эффектов: {}%.", (v * 100.0).round() as u32));
+            } else if let Input::Char('+' | '=' | ';') = input {
+                // Громкость эффектов вверх (шаг 5%).
+                let v = sound::set_volume(sound::volume() + 0.05);
+                game.say(format!("Громкость эффектов: {}%.", (v * 100.0).round() as u32));
+            } else if matches!(input, Input::Back | Input::Quit) {
+                // Esc/q во время партии открывают паузу, а не выходят сразу.
+                *screen = Screen::Paused(pause_menu());
+            } else {
+                game.step(input);
+                // Озвучиваем события шага: шаги, удары, подбор, финал.
+                for sfx in game.drain_sfx() {
+                    sound::play(sfx);
+                }
+                if game.over {
+                    *screen = Screen::GameOver(game_over_dialog(game));
+                }
+            }
+        }
+
+        // --- Пауза ---
+        Screen::Paused(menu) => {
+            let before = menu.selected;
+            let result = menu.handle_input(input);
+            menu_feedback(before, menu.selected, &result);
+            match result {
+                MenuResult::Selected(0) | MenuResult::Cancelled => *screen = Screen::Playing,
+                MenuResult::Selected(1) => {
+                    *game = Game::new(original.clone());
+                    *screen = Screen::Playing;
+                }
+                MenuResult::Selected(2) => {
+                    *screen = Screen::Help {
+                        back: HelpBack::Paused,
+                        dialog: help_dialog(),
+                    };
+                }
+                MenuResult::Selected(_) => *screen = Screen::MainMenu(main_menu()),
+                MenuResult::None => {}
+            }
+        }
+
+        // --- Окончание партии ---
+        Screen::GameOver(dialog) => {
+            let before = dialog.selected;
+            let result = dialog.handle_input(input);
+            dialog_feedback(before, dialog.selected, &result);
+            match result {
+                DialogResult::Button(0) => {
+                    *game = Game::new(original.clone());
+                    *screen = Screen::Playing;
+                }
+                DialogResult::Button(_) | DialogResult::Cancelled => {
+                    *screen = Screen::MainMenu(main_menu());
+                }
+                DialogResult::None => {}
+            }
+        }
+    }
+    Flow::Continue
+}
+
+/// Размер «полноэкранного» буфера для меню и справки.
+fn menu_screen_size(def: &GameDef) -> (usize, usize) {
+    let w = def.width.max(MIN_SCREEN_W);
+    let h = (def.height + HUD_H).max(22);
+    (w, h)
+}
+
+/// Сколько строк текста видно в диалоге справки на текущем экране.
+///
+/// Соответствует раскладке [`Dialog::render`](ui::Dialog::render): высота
+/// окна минус рамка и строка кнопок.
+fn help_view_rows(game: &Game) -> usize {
+    menu_screen_size(&game.def).1.saturating_sub(3)
+}
+
+/// Рисует титульный экран с главным меню.
+fn build_menu_screen(game: &Game, menu: &Menu) -> ScreenBuffer {
+    let (w, h) = menu_screen_size(&game.def);
+    let th = &game.def.theme;
+    let mut buf = ScreenBuffer::new(w, h);
+    let full = Rect::new(0, 0, w, h);
+    ui::clear_rect(&mut buf, full, Some(th.night));
+    ui::draw_frame(
+        &mut buf,
+        full,
+        Some(&game.def.name),
+        FrameStyle::double(th.gold).with_bg(th.night),
+    );
+
+    // Внутренняя область: шапка с названием движка и место под меню.
+    let inner = full.inner(2);
+    if inner.is_empty() {
+        return buf;
+    }
+    let parts = inner.split_v(&[Size::Fixed(3), Size::Fill]);
+    let banner = parts[0];
+    let body = parts[1];
+
+    Label::new("· R L - E N G I N E ·")
+        .fg(th.gold)
+        .bg(th.night)
+        .bold()
+        .align(Align::Center)
+        .render(&mut buf, Rect::new(banner.x, banner.y, banner.w, 1));
+    Label::new("текстовый рогалик • ретро-RPG интерфейс")
+        .fg(th.stone)
+        .bg(th.night)
+        .align(Align::Center)
+        .render(&mut buf, Rect::new(banner.x, banner.y + 2, banner.w, 1));
+
+    // Меню окрашивается в цвета темы игры.
+    let mut menu = menu.clone();
+    menu.frame = FrameStyle::double(th.gold);
+    menu.bg = Some(th.panel_bg);
+    menu.fg = Some(th.parchment);
+    menu.selected_fg = Some(th.gold);
+    menu.selected_bg = Some(th.highlight_bg);
+    menu.disabled_fg = Some(th.stone);
+    menu.render_centered(&mut buf, body);
+    buf
+}
+
+/// Рисует модальный диалог по центру ночного экрана (справка и т.п.).
+fn build_modal_screen(game: &Game, dialog: &Dialog) -> ScreenBuffer {
+    let (w, h) = menu_screen_size(&game.def);
+    let th = &game.def.theme;
+    let mut buf = ScreenBuffer::new(w, h);
+    ui::clear_rect(&mut buf, Rect::new(0, 0, w, h), Some(th.night));
+    // Диалог окрашивается в цвета темы игры.
+    let mut dialog = dialog.clone();
+    dialog.frame = FrameStyle::double(th.gold);
+    dialog.bg = Some(th.panel_bg);
+    dialog.fg = Some(th.parchment);
+    dialog.button_fg = Some(th.stone);
+    dialog.selected_fg = Some(th.gold);
+    dialog.selected_bg = Some(th.highlight_bg);
+    dialog.render_centered(&mut buf, Rect::new(0, 0, w, h));
+    buf
+}
+
+/// Рисует партию и накладывает поверх неё меню (пауза).
+fn build_game_with_menu(game: &Game, menu: &Menu) -> ScreenBuffer {
+    let mut buf = game.build_screen();
+    let area = Rect::new(0, 0, buf.width, buf.height);
+    let th = &game.def.theme;
+    let mut menu = menu.clone();
+    menu.frame = FrameStyle::double(th.gold);
+    menu.bg = Some(th.panel_bg);
+    menu.fg = Some(th.parchment);
+    menu.selected_fg = Some(th.gold);
+    menu.selected_bg = Some(th.highlight_bg);
+    menu.disabled_fg = Some(th.stone);
+    menu.render_centered(&mut buf, area);
+    buf
+}
+
+/// Рисует партию и накладывает поверх неё диалог (победа/поражение).
+fn build_game_with_dialog(game: &Game, dialog: &Dialog) -> ScreenBuffer {
+    let mut buf = game.build_screen();
+    let area = Rect::new(0, 0, buf.width, buf.height);
+    let th = &game.def.theme;
+    let mut dialog = dialog.clone();
+    dialog.frame = FrameStyle::double(th.gold);
+    dialog.bg = Some(th.panel_bg);
+    dialog.fg = Some(th.parchment);
+    dialog.button_fg = Some(th.stone);
+    dialog.selected_fg = Some(th.gold);
+    dialog.selected_bg = Some(th.highlight_bg);
+    dialog.render_centered(&mut buf, area);
+    buf
+}
+
+/// Собирает буфер экрана для текущего состояния приложения.
+pub(super) fn build_app_screen(game: &Game, screen: &Screen) -> ScreenBuffer {
+    match screen {
+        Screen::MainMenu(menu) => build_menu_screen(game, menu),
+        Screen::Help { dialog, .. } => build_modal_screen(game, dialog),
+        Screen::Playing => game.build_screen(),
+        Screen::Paused(menu) => build_game_with_menu(game, menu),
+        Screen::GameOver(dialog) => build_game_with_dialog(game, dialog),
+    }
+}
+
+/// Запускает игру в терминале до полного завершения.
+///
+/// Последовательность: захват терминала → цикл (отрисовка текущего экрана →
+/// ожидание клавиши → переход состояния) → восстановление терминала.
+/// Приложение проходит через главное меню, партию, паузу, справку и диалог
+/// окончания игры (победа/поражение).
+pub fn run(def: GameDef) -> std::io::Result<()> {
+    // Исходное описание сохраняем отдельно: `Game` мутирует свою копию
+    // (позиции, здоровье, подобранные предметы), а для «Начать заново» нужно
+    // чистое состояние.
+    let original = def.clone();
+    let mut game = Game::new(def);
+    let mut screen = Screen::MainMenu(main_menu());
+
+    let mut term = Terminal::new();
+    term.enter()?;
+    loop {
+        let buf = build_app_screen(&game, &screen);
+        let _ = term.draw(&buf);
+        let input = term::read_key();
+        if advance(&mut game, &original, &mut screen, input) == Flow::Exit {
+            break;
+        }
+    }
+    term.leave();
+    Ok(())
+}
+
+/// Десериализует `.rlpack` и запускает игру, которую он описывает.
+///
+/// Именно эту функцию вызывает скомпилированная игра (см. [`run`] и
+/// сгенерированный `main.rs`).
+pub fn run_from_pack(bytes: &[u8]) -> Result<(), String> {
+    let def = pack::unpack(bytes)?;
+    run(def).map_err(|e| e.to_string())
+}
+

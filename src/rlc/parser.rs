@@ -33,7 +33,8 @@
 use crate::entity::{Ai, Entity};
 use crate::game::{GameDef, Victory};
 use crate::map::GameMap;
-use crate::tile::{color_by_name, TileDef};
+use crate::tile::{color_by_name, Surface, TileDef};
+use crate::ui::Theme;
 use std::path::Path;
 
 /// Разбирает исходник `.rgl` в структуру [`GameDef`].
@@ -42,7 +43,7 @@ use std::path::Path;
 /// не хватает обязательных директив (`size`, `map`, хотя бы один `player`).
 ///
 /// Директива `script` без базового каталога вернёт ошибку: используйте
-/// [`parse_with_base`](parse_with_base) (её вызывает `rlc`).
+/// [`parse_with_base`] (её вызывает `rlc`).
 pub fn parse(source: &str) -> Result<GameDef, String> {
     parse_with_base(source, None)
 }
@@ -65,7 +66,10 @@ pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, Str
     let mut entities: Vec<Entity> = Vec::new();
     let mut player_id: Option<u32> = None;
     let mut intro: Vec<String> = Vec::new();
-    let mut script: Option<String> = None;
+    // Скрипты могут быть несколькими (модульность): файлы склеиваются в один
+    // исходник в порядке объявления, с комментариями-заголовками файлов.
+    let mut scripts: Vec<(String, String)> = Vec::new();
+    let mut theme = Theme::default();
 
     let mut i = 0usize;
     while i < lines.len() {
@@ -124,13 +128,11 @@ pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, Str
             }
             "script" => {
                 // script "file.lua" — путь к Lua-файлу с игровой логикой.
-                // Путь разрешается относительно базового каталога; абсолютные
-                // пути используются как есть.
+                // Директив может быть несколько (модульность): файлы читаются
+                // и склеиваются в порядке объявления. Путь разрешается
+                // относительно базового каталога; абсолютные — как есть.
                 if tokens.len() < 2 {
                     return Err("expected: script \"<file.lua>\"".into());
-                }
-                if script.is_some() {
-                    return Err("only one 'script' directive allowed".into());
                 }
                 let path = Path::new(&tokens[1]);
                 let full = if path.is_absolute() {
@@ -148,7 +150,20 @@ pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, Str
                 };
                 let src = std::fs::read_to_string(&full)
                     .map_err(|e| format!("cannot read script '{}': {}", tokens[1], e))?;
-                script = Some(src);
+                scripts.push((tokens[1].clone(), src));
+            }
+            "theme" => {
+                // theme <имя> — цветовая тема интерфейса (night/day/inferno).
+                if tokens.len() < 2 {
+                    return Err("expected: theme <night|day|inferno>".into());
+                }
+                theme = Theme::by_name(&tokens[1]).ok_or_else(|| {
+                    format!(
+                        "theme: unknown theme '{}', expected one of: {}",
+                        tokens[1],
+                        Theme::NAMES.join(", ")
+                    )
+                })?;
             }
             "tile" => {
                 // Описание типа клетки.
@@ -207,6 +222,17 @@ pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, Str
     let map = GameMap::from_rows(&map_rows, &tiles);
     let map = normalize_map(map, width, height, &tiles);
 
+    // Склеиваем скрипты в один исходник (модульность: несколько .lua-файлов).
+    let script = if scripts.is_empty() {
+        None
+    } else {
+        let mut joined = String::new();
+        for (path, src) in &scripts {
+            joined.push_str(&format!("-- [file: {}]\n{}\n", path, src));
+        }
+        Some(joined)
+    };
+
     Ok(GameDef {
         name,
         width,
@@ -219,13 +245,14 @@ pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, Str
         victory,
         intro,
         script,
+        theme,
     })
 }
 
-/// Разбирает директиву `tile <id> <символ> <цвет> [walk|solid] [see|opaque]`.
+/// Разбирает директиву `tile <id> <символ> <цвет> [walk|solid] [see|opaque] [soft|wet|stone]`.
 fn parse_tile(tokens: &[String]) -> Result<TileDef, String> {
     if tokens.len() < 5 {
-        return Err("tile: expected: tile <id> <symbol> <color> [walk|solid] [see|opaque]".into());
+        return Err("tile: expected: tile <id> <symbol> <color> [walk|solid] [see|opaque] [soft|wet|stone]".into());
     }
     let id = tokens[1].clone();
     // Символ — первый символ токена (ожидаем один печатный символ).
@@ -236,15 +263,20 @@ fn parse_tile(tokens: &[String]) -> Result<TileDef, String> {
     // Цвет разбираем по имени; неизвестное имя — ошибка.
     let color = color_by_name(&tokens[3])
         .ok_or_else(|| format!("tile: unknown color '{}'", tokens[3]))?;
-    // Флаги поведения. По умолчанию тайл проходим и прозрачен.
+    // Флаги поведения. По умолчанию тайл проходим, прозрачен и каменный.
     let mut walkable = true;
     let mut transparent = true;
+    let mut surface = Surface::default();
     for t in &tokens[4..] {
         match t.as_str() {
             "walk" => walkable = true,
             "solid" => walkable = false,
             "see" => transparent = true,
             "opaque" => transparent = false,
+            // Поверхность (звук шага): камень по умолчанию.
+            "soft" => surface = Surface::Soft,
+            "wet" => surface = Surface::Wet,
+            "stone" => surface = Surface::Stone,
             other => return Err(format!("tile: unknown flag '{}'", other)),
         }
     }
@@ -253,6 +285,7 @@ fn parse_tile(tokens: &[String]) -> Result<TileDef, String> {
         color,
         walkable,
         transparent,
+        surface,
         name: id,
     })
 }
@@ -518,12 +551,78 @@ mod tests {
         let src = def.script.expect("скрипт должен быть загружен");
         assert!(src.contains("on_start"), "содержимое скрипта потеряно: {}", src);
 
-        // Двойная директива script — ошибка.
-        let doubled = script_test_src() + "\nscript \"other.lua\"";
-        let err = parse_with_base(&doubled, Some(dir.as_path()))
-            .expect_err("две директивы script — ошибка");
-        assert!(err.contains("only one"), "непонятная ошибка: {}", err);
+        // Модульность: несколько директив script склеиваются в один исходник.
+        std::fs::write(dir.join("extra.lua"), "function on_turn(world) end")
+            .unwrap();
+        let doubled = script_test_src() + "\nscript \"extra.lua\"";
+        let def2 = parse_with_base(&doubled, Some(dir.as_path()))
+            .expect("две директивы script — модульность");
+        let src2 = def2.script.expect("оба скрипта загружены");
+        assert!(src2.contains("[file: game.lua]"), "нет заголовка game.lua");
+        assert!(src2.contains("[file: extra.lua]"), "нет заголовка extra.lua");
+        assert!(src2.contains("on_start") && src2.contains("on_turn"));
+        // Порядок объявления сохраняется: game.lua раньше extra.lua.
+        let pos_a = src2.find("on_start").unwrap();
+        let pos_b = src2.find("on_turn").unwrap();
+        assert!(pos_a < pos_b, "порядок скриптов нарушен");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn theme_directive_parses() {
+        // Директива theme задаёт цветовую тему; неизвестная — ошибка.
+        let src = [
+            "game \"Theme test\"",
+            "size 3 3",
+            "tile floor . gray walk see",
+            "tile wall  # dark_gray solid opaque",
+            "tile hero  @ yellow walk see",
+            "map {",
+            "\"###\"",
+            "\"#.#\"",
+            "\"###\"",
+            "}",
+            "entity hero Hero 1 1 hp 10 atk 1 def 0 player",
+            "theme day",
+        ]
+        .join("\n");
+        let def = parse(&src).expect("parse");
+        assert_eq!(def.theme.name, "day");
+        assert_eq!(def.theme, crate::ui::Theme::day());
+
+        let bad = src.replace("theme day", "theme rainbow");
+        let err = parse(&bad).expect_err("неизвестная тема — ошибка");
+        assert!(err.contains("unknown theme"), "непонятная ошибка: {}", err);
+    }
+
+    #[test]
+    fn tile_surface_flags_parse() {
+        // Флаги поверхностей: soft/wet/stone; по умолчанию — камень.
+        let src = [
+            "game \"Surface test\"",
+            "size 3 3",
+            "tile floor . gray walk see",
+            "tile moss  , green walk see soft",
+            "tile water ~ blue walk see wet",
+            "tile wall  # dark_gray solid opaque stone",
+            "tile hero  @ yellow walk see",
+            "map {",
+            "\"###\"",
+            "\"#.#\"",
+            "\"###\"",
+            "}",
+            "entity hero Hero 1 1 hp 10 atk 1 def 0 player",
+        ]
+        .join("\n");
+        let def = parse(&src).expect("parse");
+        assert_eq!(def.tiles[0].surface, Surface::Stone);
+        assert_eq!(def.tiles[1].surface, Surface::Soft);
+        assert_eq!(def.tiles[2].surface, Surface::Wet);
+        assert_eq!(def.tiles[3].surface, Surface::Stone);
+
+        let bad = src.replace("see soft", "see squishy");
+        let err = parse(&bad).expect_err("неизвестный флаг — ошибка");
+        assert!(err.contains("unknown flag"), "непонятная ошибка: {}", err);
     }
 }

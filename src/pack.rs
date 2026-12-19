@@ -23,18 +23,24 @@
 //! player  u16               id сущности-игрока
 //! intro   u16 количество, затем для каждой строки: u16 длина + utf8
 //! script  u8 присутствие (0/1); при 1: u32 длина + utf8 исходника Lua (v2)
+//! theme   u16 длина + utf8 имя цветовой темы (v3)
 //! ```
+//!
+//! Поверхность тайла (камень/мягкая/влажная) упакована в биты 2–3 байта
+//! флагов тайла (v3); в v1–v2 она отсутствует и читается как «камень».
 
 use crate::entity::{Ai, Entity};
 use crate::game::{GameDef, Victory};
 use crate::map::GameMap;
-use crate::tile::{Color, TileDef};
+use crate::tile::{Color, Surface, TileDef};
+use crate::ui::Theme;
 
 /// Сигнатура формата: первые 4 байта любого `.rlpack`.
 const MAGIC: &[u8; 4] = b"RLPK";
 /// Текущая версия формата (увеличивается при несовместимых изменениях).
-/// v2 добавляет Lua-скрипт игровой логики в конец контейнера.
-const VERSION: u16 = 2;
+/// v2 добавляет Lua-скрипт игровой логики в конец контейнера;
+/// v3 добавляет цветовую тему и поверхности тайлов.
+const VERSION: u16 = 3;
 
 /// Записывает строку в выходной буфер: длина (u16) + UTF-8 байты.
 fn write_str(out: &mut Vec<u8>, s: &str) {
@@ -87,7 +93,8 @@ pub fn pack(def: &GameDef) -> Vec<u8> {
         out.push(t.color.r);
         out.push(t.color.g);
         out.push(t.color.b);
-        // Флаги поведения упаковываем в один байт: бит 0 = walkable, бит 1 = transparent.
+        // Флаги поведения упаковываем в один байт: бит 0 = walkable, бит 1 = transparent,
+        // биты 2–3 = поверхность (0 = камень, 1 = мягкая, 2 = влажная).
         let mut flags = 0u8;
         if t.walkable {
             flags |= 1;
@@ -95,6 +102,11 @@ pub fn pack(def: &GameDef) -> Vec<u8> {
         if t.transparent {
             flags |= 2;
         }
+        flags |= match t.surface {
+            Surface::Stone => 0,
+            Surface::Soft => 1,
+            Surface::Wet => 2,
+        } << 2;
         out.push(flags);
         write_str(&mut out, &t.name);
     }
@@ -153,6 +165,11 @@ pub fn pack(def: &GameDef) -> Vec<u8> {
         None => out.push(0),
     }
 
+    // --- Цветовая тема (формат v3) ---
+    // Имя темы строкой; для ночной темы по умолчанию пишем пустое имя —
+    // читатель трактует пустое имя как «night».
+    write_str(&mut out, def.theme.name);
+
     out
 }
 
@@ -167,9 +184,10 @@ pub fn unpack(buf: &[u8]) -> Result<GameDef, String> {
         return Err("not an .rlpack file (bad magic)".into());
     }
     pos += 4;
-    // Проверяем версию формата: поддерживаются v1 (без скрипта) и v2 (со скриптом).
+    // Проверяем версию формата: поддерживаются v1 (без скрипта), v2 (со
+    // скриптом) и v3 (с темой и поверхностями тайлов).
     let version = read_u16(buf, &mut pos)?;
-    if version != 1 && version != VERSION {
+    if version < 1 || version > VERSION {
         return Err(format!("unsupported pack version {}", version));
     }
     let name = read_str(buf, &mut pos)?;
@@ -195,11 +213,18 @@ pub fn unpack(buf: &[u8]) -> Result<GameDef, String> {
         let b = read_u8(buf, &mut pos)?;
         let flags = read_u8(buf, &mut pos)?;
         let tname = read_str(buf, &mut pos)?;
+        // Поверхность: биты 2–3 флагов (v3); в старых паках — камень.
+        let surface = match (flags >> 2) & 0b11 {
+            0 => Surface::Stone,
+            1 => Surface::Soft,
+            _ => Surface::Wet,
+        };
         tiles.push(TileDef {
             symbol: ch,
             color: Color::new(r, g, b),
             walkable: flags & 1 != 0,
             transparent: flags & 2 != 0,
+            surface,
             name: tname,
         });
     }
@@ -268,11 +293,25 @@ pub fn unpack(buf: &[u8]) -> Result<GameDef, String> {
             let src = std::str::from_utf8(&buf[pos..pos + len])
                 .map_err(|_| "invalid utf8 in pack script")?
                 .to_string();
-            // script — последнее поле контейнера; двигать pos дальше не нужно.
+            // За скриптом может идти тема (v3) — двигать pos обязательно.
+            pos += len;
             Some(src)
         }
     } else {
         None
+    };
+
+    // --- Цветовая тема (только в формате v3; в v1–v2 её не было) ---
+    // Пустое имя и отсутствие поля означают ночную тему по умолчанию.
+    let theme = if version >= 3 {
+        let name = read_str(buf, &mut pos)?;
+        match Theme::by_name(&name) {
+            Some(t) => t,
+            None if name.is_empty() => Theme::night(),
+            None => return Err(format!("unknown theme '{}' in pack", name)),
+        }
+    } else {
+        Theme::night()
     };
 
     Ok(GameDef {
@@ -287,6 +326,7 @@ pub fn unpack(buf: &[u8]) -> Result<GameDef, String> {
         victory,
         intro,
         script,
+        theme,
     })
 }
 
@@ -369,5 +409,52 @@ mod tests {
         let def2 = demo_def();
         let back2 = unpack(&pack(&def2)).expect("unpack");
         assert_eq!(back2.script, None);
+    }
+
+    #[test]
+    fn theme_roundtrip() {
+        // Тема должна пережить бинарный round-trip.
+        let mut def = demo_def();
+        def.theme = Theme::day();
+        let back = unpack(&pack(&def)).expect("unpack");
+        assert_eq!(back.theme, Theme::day());
+        // Инферно тоже.
+        def.theme = Theme::inferno();
+        let back = unpack(&pack(&def)).expect("unpack");
+        assert_eq!(back.theme, Theme::inferno());
+        // По умолчанию — ночь.
+        let back = unpack(&pack(&demo_def())).expect("unpack");
+        assert_eq!(back.theme, Theme::night());
+    }
+
+    #[test]
+    fn surface_roundtrip() {
+        // Поверхности тайлов должны пережить round-trip.
+        let mut def = demo_def();
+        def.tiles[0].surface = Surface::Soft;
+        def.tiles[1].surface = Surface::Wet;
+        let back = unpack(&pack(&def)).expect("unpack");
+        assert_eq!(back.tiles[0].surface, Surface::Soft);
+        assert_eq!(back.tiles[1].surface, Surface::Wet);
+        // Остальные тайлы — камень.
+        assert_eq!(back.tiles[2].surface, Surface::Stone);
+    }
+
+    #[test]
+    fn old_packs_without_theme_still_unpack() {
+        // пак v2 (до темы): убираем хвост с темой — должен читаться как ночь.
+        let mut def = demo_def();
+        def.script = Some("function on_start(world) end".into());
+        let bytes = pack(&def);
+        // Тема пишется в конце как u16-длина + utf8 имя (у «night» это 7 байт).
+        let tail = 2 + def.theme.name.len();
+        let trimmed = &bytes[..bytes.len() - tail];
+        // Понижаем версию до 2 (байты 4..6).
+        let mut v2 = trimmed.to_vec();
+        v2[4..6].copy_from_slice(&2u16.to_le_bytes());
+        let back = unpack(&v2).expect("v2 pack must still unpack");
+        assert_eq!(back.theme, Theme::night());
+        assert_eq!(back.tiles[0].surface, Surface::Stone);
+        assert!(back.script.is_some());
     }
 }

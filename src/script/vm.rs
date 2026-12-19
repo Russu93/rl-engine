@@ -1,62 +1,12 @@
-//! Lua-скрипты игровой логики.
+//! Ядро Lua-скриптов: загрузка [`Script`], выполнение обработчиков событий,
+//! регистрация API мира и песочница безопасности.
 //!
-//! Игра может содержать Lua-скрипт (директива `script "game.lua"` в `.rgl`).
-//! Скрипт вшивается в игру и исполняется во встроенной VM Lua 5.4 (крейт
-//! `mlua`), поэтому скомпилированная игра не требует установленного Lua.
-//!
-//! # Как это работает
-//!
-//! Движок во время партии порождает **события**, а скрипт может определить
-//! функции-обработчики с такими именами (аргумент `world` — см. ниже):
-//!
-//! | Событие | Обработчик | Аргументы |
-//! |---|---|---|
-//! | начало игры | `on_start` | `world` |
-//! | конец полного хода | `on_turn` | `world` |
-//! | игрок сдвинулся | `on_move` | `world, x, y` |
-//! | подобран предмет | `on_pickup` | `world, имя_предмета, x, y` |
-//! | атака | `on_attack` | `world, атакующий, цель, урон` |
-//! | сущность погибла | `on_kill` | `world, имя_жертвы, x, y` |
-//! | игрок получил урон | `on_hurt` | `world, урон, атакующий` |
-//! | игра закончилась | `on_end` | `world, won` |
-//!
-//! Первый аргумент каждого обработчика — таблица `world`: снимок состояния
-//! игры и API для действий над миром (см. раздел «Таблица world»).
-//!
-//! # Безопасность
-//!
-//! * каждый обработчик вызывается как `pcall`: ошибка скрипта не роняет игру
-//!   — она попадает в игровой журнал, и партия продолжается;
-//! * хук по инструкциям VM прерывает бесконечные циклы: если обработчик
-//!   выполняет слишком много инструкций, он завершается с ошибкой;
-//! * у состояния Lua выставлен лимит памяти.
-//!
-//! # Таблица `world`
-//!
-//! Поля: `turn` (номер хода), `width`/`height` (размер карты),
-//! `player` (таблица игрока), `entities` (список живых сущностей),
-//! `items_left` / `hostiles_left` (сколько осталось собрать/убить).
-//!
-//! Таблица сущности: `id`, `name`, `tile` (имя тайла), `x`, `y`, `hp`,
-//! `max_hp`, `attack`, `defense`, `alive`, `is_player`, `is_item`, `hostile`.
-//!
-//! Функции:
-//! * `world.tile(x, y)` — имя тайла в клетке (nil — вне карты);
-//! * `world.walkable(x, y)` — проходима ли клетка;
-//! * `world.say(msg)` — сообщение в игровой журнал;
-//! * `world.sfx(name)` — звук: `step`, `pickup`, `attack`, `hurt`, `kill`,
-//!   `victory`, `defeat`, `menu_move`, `menu_select`;
-//! * `world.spawn(spec)` — создать сущность; `spec` — таблица с полями
-//!   `tile` (имя тайла), `x`, `y` и необязательными `name`, `hp`, `max_hp`,
-//!   `attack`, `defense`, `hostile`, `item`;
-//! * `world.despawn(id)` — убрать сущность по id;
-//! * `world.set_hp(id, hp)`, `world.set_attack(id, v)`,
-//!   `world.set_defense(id, v)` — изменить характеристики сущности.
-//!
-//! Команды (`say`, `spawn`, `set_hp`, ...) не выполняются мгновенно: они
-//! накапливаются в очереди и применяются движком после возврата обработчика.
-//! Так состояние игры остаётся согласованным даже при ошибках скрипта.
+//! [`Script::new`] компилирует исходник и регистрирует таблицу `world`
+//! (см. документацию модуля [`crate::script`]); [`Script::fire`] вызывает
+//! обработчик события как `pcall` под защитой instruction-hook и лимита
+//! памяти; команды скрипта копятся в очереди и извлекаются [`Script::take_commands`].
 
+use super::types::{Command, EventArgs, SpawnSpec, WorldSnapshot};
 use crate::entity::{Ai, Entity};
 use crate::map::GameMap;
 use crate::sound::Sfx;
@@ -74,97 +24,24 @@ const MAX_HOOK_CALLS: u64 = 200;
 /// Лимит памяти состояния Lua (16 МиБ).
 const MEMORY_LIMIT: usize = 16 * 1024 * 1024;
 
-/// Команда от скрипта к движку.
+/// Глобальные имена, заблокированные песочницей скриптов.
 ///
-/// Скрипт не мутирует состояние игры напрямую: он складывает команды в
-/// очередь, а [`Game`](crate::game::Game) применяет их после возврата
-/// обработчика события.
-#[derive(Clone, Debug)]
-pub enum Command {
-    /// Сообщение в игровой журнал.
-    Say(String),
-    /// Проиграть звуковой эффект.
-    Sfx(Sfx),
-    /// Создать новую сущность.
-    Spawn(SpawnSpec),
-    /// Убрать сущность (помечает её мёртвой; id остаётся стабильным).
-    Despawn(u32),
-    /// Изменить здоровье сущности (не больше `max_hp`).
-    SetHp { id: u32, hp: i32 },
-    /// Изменить силу атаки сущности (не меньше 0).
-    SetAttack { id: u32, v: i32 },
-    /// Изменить защиту сущности (не меньше 0).
-    SetDefense { id: u32, v: i32 },
-}
-
-/// Параметры создания сущности из скрипта (результат `world.spawn`).
-#[derive(Clone, Debug)]
-pub struct SpawnSpec {
-    /// Имя тайла сущности (должен быть объявлен в `.rgl`).
-    pub tile: String,
-    /// Координата X.
-    pub x: i32,
-    /// Координата Y.
-    pub y: i32,
-    /// Отображаемое имя (по умолчанию — имя тайла).
-    pub name: String,
-    /// Стартовое здоровье (не меньше 1).
-    pub hp: i32,
-    /// Максимальное здоровье (по умолчанию — `hp`).
-    pub max_hp: i32,
-    /// Сила атаки.
-    pub attack: i32,
-    /// Защита.
-    pub defense: i32,
-    /// Враждебна ли сущность (ходит к игроку и бьёт).
-    pub hostile: bool,
-    /// Предмет ли это (подбирается при входе игрока).
-    pub item: bool,
-}
-
-/// Аргументы события (передаются обработчику после таблицы `world`).
-#[derive(Clone, Debug)]
-pub enum EventArgs {
-    /// Событие без дополнительных аргументов (`on_start`, `on_turn`).
-    None,
-    /// Игрок сдвинулся в `(x, y)`.
-    Move { x: i32, y: i32 },
-    /// Подобран предмет `item` в клетке `(x, y)`.
-    Pickup { item: String, x: i32, y: i32 },
-    /// `attacker` ударил `target` на `damage`.
-    Attack { attacker: String, target: String, damage: i32 },
-    /// Сущность `victim` погибла в клетке `(x, y)`.
-    Kill { victim: String, x: i32, y: i32 },
-    /// Игрок получил `damage` от `attacker`.
-    Hurt { damage: i32, attacker: String },
-    /// Игра закончилась (`won` — победа ли это).
-    End { won: bool },
-}
-
-/// Снимок состояния мира для передачи в скрипт.
-///
-/// Строится движком перед каждым событием; скрипт видит только живые сущности.
-pub struct WorldSnapshot<'a> {
-    /// Номер текущего хода.
-    pub turn: u32,
-    /// Ширина карты.
-    pub width: usize,
-    /// Высота карты.
-    pub height: usize,
-    /// Игрок.
-    pub player: &'a Entity,
-    /// Все сущности (фильтр по «живым» делает [`Script`]).
-    pub entities: &'a [Entity],
-    /// Сколько предметов ещё не подобрано.
-    pub items_left: usize,
-    /// Сколько враждебных сущностей живо.
-    pub hostiles_left: usize,
-}
+/// Обнуляются после загрузки исходника: обращение к ним в Lua даёт `nil`,
+/// а попытка вызвать — ошибку «attempt to call a nil value».
+pub(super) const BLOCKED_GLOBALS: [&str; 7] = [
+    "io",
+    "os",
+    "debug",
+    "require",
+    "load",
+    "loadstring",
+    "dofile",
+];
 
 /// Загруженная Lua-скриптовая логика игры.
 pub struct Script {
     /// Встроенная VM Lua 5.4.
-    lua: Lua,
+    pub(super) lua: Lua,
     /// Очередь команд от скрипта (общая с Lua-функциями API).
     commands: Rc<RefCell<Vec<Command>>>,
     /// Счётчик срабатываний хука безопасности (сбрасывается на событие).
@@ -192,7 +69,6 @@ impl std::fmt::Debug for Script {
         f.debug_struct("Script").finish_non_exhaustive()
     }
 }
-
 impl Script {
     /// Компилирует и выполняет исходник скрипта, регистрируя API.
     ///
@@ -375,6 +251,16 @@ impl Script {
             .exec()
             .map_err(|e| format!("ошибка Lua-скрипта: {}", e))?;
 
+        // Песочница: обнуляем опасные глобальные имена. Встроенная VM не
+        // открывает библиотеки io/os/debug, а загрузчики кода принудительно
+        // nil-ятся — у скрипта нет пути к файловой системе и процессу.
+        {
+            let globals = script.lua.globals();
+            for name in BLOCKED_GLOBALS {
+                let _ = globals.set(name, mlua::Value::Nil);
+            }
+        }
+
         Ok(script)
     }
 
@@ -433,6 +319,10 @@ impl Script {
         let result = match args {
             EventArgs::None => handler.call::<()>(world),
             EventArgs::Move { x, y } => handler.call::<()>((world, *x, *y)),
+            EventArgs::EnterTile { tile, x, y } => {
+                handler.call::<()>((world, tile.as_str(), *x, *y))
+            }
+            EventArgs::Key { key } => handler.call::<()>((world, key.as_str())),
             EventArgs::Pickup { item, x, y } => {
                 handler.call::<()>((world, item.as_str(), *x, *y))
             }
@@ -441,6 +331,9 @@ impl Script {
             }
             EventArgs::Kill { victim, x, y } => {
                 handler.call::<()>((world, victim.as_str(), *x, *y))
+            }
+            EventArgs::Despawn { id, name } => {
+                handler.call::<()>((world, *id, name.as_str()))
             }
             EventArgs::Hurt { damage, attacker } => {
                 handler.call::<()>((world, *damage, attacker.as_str()))
@@ -510,237 +403,24 @@ impl Script {
         Ok(t)
     }
 }
-
 /// Имя звукового эффекта из скрипта → [`Sfx`].
 ///
 /// Неизвестное имя — `None` (обработчик `world.sfx` сообщит об ошибке).
 pub fn sfx_from_name(name: &str) -> Option<Sfx> {
     match name {
         "step" => Some(Sfx::Step),
+        "step_soft" => Some(Sfx::StepSoft),
+        "step_wet" => Some(Sfx::StepWet),
         "pickup" => Some(Sfx::Pickup),
         "attack" => Some(Sfx::Attack),
         "hurt" => Some(Sfx::Hurt),
         "kill" => Some(Sfx::Kill),
         "victory" => Some(Sfx::Victory),
         "defeat" => Some(Sfx::Defeat),
+        "wait" => Some(Sfx::Wait),
+        "spell" => Some(Sfx::Spell),
         "menu_move" => Some(Sfx::MenuMove),
         "menu_select" => Some(Sfx::MenuSelect),
         _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tile::Color;
-
-    /// Тестовая карта 3x3 с рамкой из стен и полом внутри.
-    fn test_map() -> (GameMap, Vec<TileDef>) {
-        let tiles = vec![
-            TileDef::new('.', Color::new(150, 150, 150), "floor"),
-            TileDef::new('#', Color::new(100, 100, 100), "wall")
-                .walkable(false)
-                .transparent(false),
-        ];
-        let rows = vec![
-            "###".to_string(),
-            "#.#".to_string(),
-            "###".to_string(),
-        ];
-        (GameMap::from_rows(&rows, &tiles), tiles)
-    }
-
-    /// Тестовый «игрок» для снимков состояния.
-    fn dummy_player() -> Entity {
-        Entity {
-            id: 1,
-            tile: 0,
-            x: 1,
-            y: 1,
-            hp: 10,
-            max_hp: 10,
-            attack: 3,
-            defense: 1,
-            name: "Hero".into(),
-            is_player: true,
-            is_item: false,
-            ai: Ai::Static,
-        }
-    }
-
-    fn snapshot<'a>(player: &'a Entity, ents: &'a [Entity]) -> WorldSnapshot<'a> {
-        WorldSnapshot {
-            turn: 0,
-            width: 3,
-            height: 3,
-            player,
-            entities: ents,
-            items_left: 0,
-            hostiles_left: 0,
-        }
-    }
-
-    #[test]
-    fn top_level_code_runs_on_load() {
-        let (map, tiles) = test_map();
-        let s = Script::new("counter = 41 + 1", &map, &tiles).expect("load");
-        let v: i32 = s.lua.globals().get("counter").expect("global");
-        assert_eq!(v, 42);
-    }
-
-    #[test]
-    fn syntax_error_is_reported() {
-        let (map, tiles) = test_map();
-        let err = Script::new("function (", &map, &tiles).expect_err("must fail");
-        assert!(err.contains("Lua"), "непонятная ошибка: {}", err);
-    }
-
-    #[test]
-    fn missing_handler_is_noop() {
-        let (map, tiles) = test_map();
-        let s = Script::new("", &map, &tiles).expect("load");
-        let p = dummy_player();
-        let ents = vec![p.clone()];
-        s.fire("on_start", &snapshot(&p, &ents), &EventArgs::None)
-            .expect("no handler must not fail");
-        assert!(s.take_commands().is_empty());
-    }
-
-    #[test]
-    fn fire_captures_say_and_sfx_commands() {
-        let (map, tiles) = test_map();
-        let s = Script::new(
-            r#"
-            function on_pickup(world, item, x, y)
-                world.say("поднято " .. item .. " в " .. x .. "," .. y)
-                world.sfx("pickup")
-            end
-            "#,
-            &map,
-            &tiles,
-        )
-        .expect("load");
-        let p = dummy_player();
-        let ents = vec![p.clone()];
-        s.fire(
-            "on_pickup",
-            &snapshot(&p, &ents),
-            &EventArgs::Pickup { item: "Gold".into(), x: 1, y: 2 },
-        )
-        .expect("handler");
-        let cmds = s.take_commands();
-        assert_eq!(cmds.len(), 2, "ожидались say и sfx: {:?}", cmds);
-        assert!(matches!(&cmds[0], Command::Say(m) if m == "поднято Gold в 1,2"));
-        assert!(matches!(&cmds[1], Command::Sfx(Sfx::Pickup)));
-        // После take_commands очередь пуста.
-        assert!(s.take_commands().is_empty());
-    }
-
-    #[test]
-    fn handler_error_is_caught() {
-        let (map, tiles) = test_map();
-        let s = Script::new("function on_start(world) error('boom') end", &map, &tiles)
-            .expect("load");
-        let p = dummy_player();
-        let ents = vec![p.clone()];
-        let err = s
-            .fire("on_start", &snapshot(&p, &ents), &EventArgs::None)
-            .expect_err("обработчик обязан выдать ошибку");
-        assert!(err.contains("boom"), "ошибка потерялась: {}", err);
-    }
-
-    #[test]
-    fn infinite_loop_is_interrupted() {
-        let (map, tiles) = test_map();
-        let s = Script::new(
-            "function on_start(world) while true do end end",
-            &map,
-            &tiles,
-        )
-        .expect("load");
-        let p = dummy_player();
-        let ents = vec![p.clone()];
-        let err = s
-            .fire("on_start", &snapshot(&p, &ents), &EventArgs::None)
-            .expect_err("бесконечный цикл должен быть прерван");
-        assert!(err.contains("инструкций"), "ошибка не про лимит: {}", err);
-    }
-
-    #[test]
-    fn world_table_exposes_api_and_state() {
-        let (map, tiles) = test_map();
-        let s = Script::new(
-            r#"
-            function on_start(world)
-                if type(world.say) ~= 'function' then error('нет world.say') end
-                if type(world.tile) ~= 'function' then error('нет world.tile') end
-                if type(world.spawn) ~= 'function' then error('нет world.spawn') end
-                if world.turn ~= 0 then error('плохой turn') end
-                if #world.entities ~= 1 then error('плохой список сущностей') end
-                if world.player.name ~= 'Hero' then error('плохой игрок') end
-                if world.tile(1, 1) ~= 'floor' then error('плохой тайл') end
-                if world.tile(9, 9) ~= nil then error('тайл вне карты не nil') end
-                if world.walkable(0, 0) then error('стена должна быть непросходимой') end
-                if not world.walkable(1, 1) then error('пол должен быть проходимым') end
-            end
-            "#,
-            &map,
-            &tiles,
-        )
-        .expect("load");
-        let p = dummy_player();
-        let ents = vec![p.clone()];
-        s.fire("on_start", &snapshot(&p, &ents), &EventArgs::None)
-            .expect("проверка API world");
-    }
-
-    #[test]
-    fn spawn_command_is_captured() {
-        let (map, tiles) = test_map();
-        let s = Script::new(
-            r#"
-            function on_start(world)
-                world.spawn({ tile = 'goblin', x = 1, y = 1, hp = 5, hostile = true })
-            end
-            "#,
-            &map,
-            &tiles,
-        )
-        .expect("load");
-        let p = dummy_player();
-        let ents = vec![p.clone()];
-        s.fire("on_start", &snapshot(&p, &ents), &EventArgs::None)
-            .expect("handler");
-        let cmds = s.take_commands();
-        assert_eq!(cmds.len(), 1);
-        match &cmds[0] {
-            Command::Spawn(spec) => {
-                assert_eq!(spec.tile, "goblin");
-                assert_eq!((spec.x, spec.y), (1, 1));
-                assert_eq!(spec.hp, 5);
-                assert!(spec.hostile);
-                // Имя по умолчанию — имя тайла.
-                assert_eq!(spec.name, "goblin");
-            }
-            other => panic!("ожидался Spawn, получено: {:?}", other),
-        }
-    }
-
-    #[test]
-    fn unknown_sfx_name_is_error() {
-        let (map, tiles) = test_map();
-        let s = Script::new(
-            "function on_start(world) world.sfx('что-то-не-то') end",
-            &map,
-            &tiles,
-        )
-        .expect("load");
-        let p = dummy_player();
-        let ents = vec![p.clone()];
-        let err = s
-            .fire("on_start", &snapshot(&p, &ents), &EventArgs::None)
-            .expect_err("неизвестный звук — ошибка");
-        assert!(err.contains("звук"), "непонятная ошибка: {}", err);
-        assert!(sfx_from_name("nope").is_none());
     }
 }

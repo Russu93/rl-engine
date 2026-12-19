@@ -66,6 +66,42 @@ pub fn color_by_name(name: &str) -> Option<Color> {
     })
 }
 
+/// Поверхность клетки: от неё зависит звук шага игрока.
+///
+/// Тайл хранит поверхность отдельно от проходимости и прозрачности:
+/// по воде можно ходить, но звук шага будет «мокрым», а по мху — тихим.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Surface {
+    /// Камень, плитка, земля — обычный звук шага (по умолчанию).
+    #[default]
+    Stone,
+    /// Мягкая поверхность (мох, песок, трава) — приглушённый шаг.
+    Soft,
+    /// Вода, грязь, лава — «мокрый»/чавкающий шаг.
+    Wet,
+}
+
+impl Surface {
+    /// Читаемое имя поверхности (используется в `.rgl` и в pack).
+    pub fn name(self) -> &'static str {
+        match self {
+            Surface::Stone => "stone",
+            Surface::Soft => "soft",
+            Surface::Wet => "wet",
+        }
+    }
+
+    /// Разбирает имя поверхности из `.rgl`.
+    pub fn by_name(name: &str) -> Option<Surface> {
+        Some(match name.to_ascii_lowercase().as_str() {
+            "stone" => Surface::Stone,
+            "soft" => Surface::Soft,
+            "wet" => Surface::Wet,
+            _ => return None,
+        })
+    }
+}
+
 /// Тип клетки: как она выглядит и как себя ведёт.
 ///
 /// Все тайлы игры хранятся в плоском массиве `GameDef.tiles`; на карту
@@ -84,6 +120,8 @@ pub struct TileDef {
     ///
     /// `false` — непрозрачная клетка (стена), за ней видно только её саму.
     pub transparent: bool,
+    /// Поверхность клетки (камень/мягкая/влажная) — звук шага по ней.
+    pub surface: Surface,
     /// Читаемое имя тайла (используется в сообщениях и в парсере `.rgl`).
     pub name: String,
 }
@@ -91,15 +129,17 @@ pub struct TileDef {
 impl TileDef {
     /// Создаёт тайл с указанными символом, цветом и именем.
     ///
-    /// По умолчанию тайл проходим и прозрачен (как пол). Флаги можно менять
-    /// билдерами [`walkable`](TileDef::walkable) и
-    /// [`transparent`](TileDef::transparent).
+    /// По умолчанию тайл проходим, прозрачен и с каменной поверхностью.
+    /// Флаги можно менять билдерами [`walkable`](TileDef::walkable),
+    /// [`transparent`](TileDef::transparent) и
+    /// [`surface`](TileDef::surface).
     pub fn new(symbol: char, color: Color, name: &str) -> Self {
         TileDef {
             symbol,
             color,
             walkable: true,
             transparent: true,
+            surface: Surface::default(),
             name: name.to_string(),
         }
     }
@@ -113,6 +153,12 @@ impl TileDef {
     /// Билдер: задаёт прозрачность клетки для обзора. Возвращает копию.
     pub fn transparent(mut self, v: bool) -> Self {
         self.transparent = v;
+        self
+    }
+
+    /// Билдер: задаёт поверхность клетки (звук шага). Возвращает копию.
+    pub fn surface(mut self, v: Surface) -> Self {
+        self.surface = v;
         self
     }
 }

@@ -7,11 +7,14 @@
 //!     ресурсов (без компиляции);
 //!   * `rlc run   <game.rgl>` — разобрать, упаковать и сразу запустить игру
 //!     в терминале (без создания бинарника);
-//!   * `rlc check <game.rgl>` — проверить синтаксис `.rgl`-файла.
+//!   * `rlc check <game.rgl>` — проверить синтаксис `.rgl`-файла;
+//!   * `rlc new <имя> [папка]` — создать скелет нового проекта (`.rgl` +
+//!     Lua-скрипт + README).
 
 pub mod parser;
 pub mod codegen;
 pub mod build;
+pub mod scaffold;
 
 use std::path::{Path, PathBuf};
 
@@ -44,6 +47,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         "pack" => cmd_pack(&args[1..]),
         "run" => cmd_run(&args[1..]),
         "check" => cmd_check(&args[1..]),
+        "new" => cmd_new(&args[1..]),
         other => Err(format!("unknown command '{}'. Try `rlc help`.", other)),
     }
 }
@@ -58,6 +62,7 @@ USAGE:
     rlc pack  <game.rgl> -o OUT.rlpack Assemble the binary asset pack only
     rlc run   <game.rgl>               Parse, pack and play in-terminal
     rlc check <game.rgl>               Validate a .rgl file
+    rlc new   <name> [DIR]             Scaffold a new project (rgl + lua)
     rlc help                           Show this help
 
 OPTIONS:
@@ -108,6 +113,16 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
         if def.script.is_some() { "lua" } else { "none" }
     );
     Ok(())
+}
+
+/// Подкоманда `new`: создаёт скелет нового проекта.
+fn cmd_new(args: &[String]) -> Result<(), String> {
+    let name = args
+        .first()
+        .ok_or("usage: rlc new <name> [DIR]")?;
+    // Папка проекта: по умолчанию — имя игры в текущем каталоге.
+    let dir = args.get(1).cloned().unwrap_or_else(|| name.clone());
+    scaffold::create(name, &dir)
 }
 
 /// Подкоманда `pack`: собирает только бинарный архив ресурсов `.rlpack`.

@@ -3,7 +3,7 @@
 //!
 //! Идея: скомпилированная игра — это обычный Rust-бинарник, чей `main.rs`
 //! содержит одну строку: взять байты `.rlpack` (вшитые через `include_bytes!`)
-//! и передать их [`rl_engine::run_from_pack`]. Вся остальная логика живёт в
+//! и передать их [`rl_engine::run_from_pack`](crate::run_from_pack). Вся остальная логика живёт в
 //! движке, поэтому генерируемый код тривиален.
 
 use std::fs;
@@ -34,11 +34,11 @@ pub fn slugify(name: &str) -> String {
     }
 }
 
-/// Записывает самодостаточный cargo-крейт в [`crate_dir`].
+/// Записывает самодостаточный cargo-крейт в `crate_dir`.
 ///
 /// Крейт состоит из:
 ///   * `Cargo.toml` — имя крейта = slug, зависимость от движка по пути;
-///   * `src/main.rs` — тривиальная точка входа, зовущая [`run_from_pack`];
+///   * `src/main.rs` — тривиальная точка входа, зовущая [`run_from_pack`](crate::run_from_pack);
 ///   * `game.rlpack` — бинарные ресурсы игры (вшиваются через `include_bytes!`).
 pub fn generate_crate(
     crate_dir: &Path,

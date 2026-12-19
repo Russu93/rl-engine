@@ -8,11 +8,11 @@ use super::codegen::slugify;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Собирает крейт в [`crate_dir`] в release-режиме и возвращает путь к
+/// Собирает крейт в `crate_dir` в release-режиме и возвращает путь к
 /// бинарнику.
 ///
 /// Имя бинарника совпадает с slug'ом названия игры (см.
-/// [`slugify`](super::codegen::slugify)).
+/// [`slugify`]).
 pub fn build_release(crate_dir: &Path, title: &str) -> Result<PathBuf, String> {
     let slug = slugify(title);
     // Запускаем `cargo build --release` в каталоге крейта.

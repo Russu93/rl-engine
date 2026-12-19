@@ -1,5 +1,8 @@
 /target
 # build artifacts produced by `rlc build`
 tiny_dungeon
+ashen_crypt
 *.rlpack
 .DS_Store
+# приватная дорожная карта — не для репозитория
+web/roadmap.html
