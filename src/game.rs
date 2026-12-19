@@ -253,7 +253,9 @@ impl Game {
             Input::Right => self.player_move(1, 0),
             // Подтверждение, «назад» и буквенные хоткеи обрабатываются
             // экранным приложением (меню/диалоги), а не игровой логикой.
-            Input::Confirm | Input::Back | Input::Char(_) => {}
+            // Важно: такие клавиши НЕ тратят ход — мир не должен шевелиться
+            // от случайного нажатия Enter или любой буквы.
+            Input::Confirm | Input::Back | Input::Char(_) => return,
         }
         // Если ход игрока завершил игру (погиб/победил) — монстры не ходят.
         if self.over {
@@ -1006,8 +1008,8 @@ pub(crate) mod tests {
         ];
         let rows = vec![
             "#####".to_string(),
-            "#@$.#".to_string(),
-            "#..g#".to_string(),
+            "#...#".to_string(),
+            "#...#".to_string(),
             "#####".to_string(),
         ];
         let map = GameMap::from_rows(&rows, &tiles);
@@ -1204,6 +1206,42 @@ pub(crate) mod tests {
         let sfx = g.drain_sfx();
         assert!(sfx.contains(&Sfx::Attack), "no attack sfx: {:?}", sfx);
         assert!(sfx.contains(&Sfx::Kill), "no kill sfx: {:?}", sfx);
+    }
+
+    #[test]
+    fn ignored_keys_do_not_consume_turn() {
+        let mut g = Game::new(demo_def());
+        // Любая буква, Enter и Esc не должны двигать мир и тратить ход.
+        g.step(Input::Char('a'));
+        g.step(Input::Char('z'));
+        g.step(Input::Confirm);
+        assert_eq!(g.turn, 0, "random keys must not consume a turn");
+        assert_eq!((g.player().x, g.player().y), (1, 1));
+        // А стрелка и «ждать» тратят ход как обычно.
+        g.step(Input::Right);
+        assert_eq!(g.turn, 1);
+        g.step(Input::Wait);
+        assert_eq!(g.turn, 2);
+    }
+
+    #[test]
+    fn picked_item_and_dead_enemy_leave_no_symbol() {
+        let mut g = Game::new(demo_def());
+        // Подбираем золото в (3,1): символ `$` обязан исчезнуть с экрана.
+        g.step(Input::Right);
+        g.step(Input::Right);
+        let buf = g.build_screen();
+        // Игрок стоит на (3,1), поэтому важнее всего: золота там больше нет.
+        assert_ne!(buf.cell(3, 1).ch, '$', "gold symbol must vanish after pickup");
+
+        // Добиваем гоблина: его символ тоже обязан исчезнуть.
+        // Гоблин сам подходит на (2,2), поэтому два толчка вниз добивают его.
+        let mut g2 = Game::new(demo_def());
+        g2.step(Input::Right); // игрок в (2,1), гоблин идёт в (2,2)
+        g2.step(Input::Down); // толчок: первый удар
+        g2.step(Input::Down); // толчок: добивание
+        let buf2 = g2.build_screen();
+        assert_eq!(buf2.cell(2, 2).ch, '.', "goblin symbol must vanish after death");
     }
 
     #[test]

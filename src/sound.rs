@@ -9,9 +9,10 @@
 //!   * если плеер не найден — звук молча отключается.
 //!
 //! Звуки проигрываются в отдельном фоновом потоке через очередь, поэтому
-//! игровой цикл никогда не ждёт окончания звука. Очередь ограничена: если
-//! игрок зажал клавишу и событий больше, чем плеер успевает сыграть,
-//! лишние звуки отбрасываются (а не копятся).
+//! игровой цикл никогда не ждёт окончания звука. Очередь ограничена, а
+//! одинаковые звуки шага объединяются (коалесцируются): пока шаг играет или
+//! ждёт в очереди, новые шаги молча отбрасываются — поэтому при быстрых
+//! нажатиях клавиш движения не возникает «хвоста» звуков.
 //!
 //! Включение и выключение:
 //!
@@ -24,10 +25,10 @@
 //! тесты остаются тихими и быстрыми; синтез WAV при этом тестируется
 //! напрямую через [`render_wav`].
 
+use std::collections::VecDeque;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, SyncSender};
-use std::sync::OnceLock;
+use std::sync::{Condvar, Mutex, OnceLock};
 
 /// Частота дискретизации синтезируемого звука (Гц).
 pub const SAMPLE_RATE: u32 = 22050;
@@ -36,7 +37,7 @@ pub const SAMPLE_RATE: u32 = 22050;
 pub const VOLUME: f32 = 0.22;
 
 /// Размер очереди воспроизведения: сколько звуков максимум ждут плеер.
-const QUEUE_CAPACITY: usize = 8;
+const QUEUE_CAPACITY: usize = 4;
 
 /// Игровые звуковые эффекты.
 ///
@@ -145,8 +146,18 @@ fn env_disabled() -> bool {
     })
 }
 
-/// Очередь воспроизведения и фоновый поток-плеер (создаётся лениво).
-static QUEUE: OnceLock<SyncSender<Sfx>> = OnceLock::new();
+/// Состояние очереди воспроизведения: дек звуков и условная переменная
+/// для фонового потока-плеера.
+struct Queue {
+    mutex: Mutex<VecDeque<Sfx>>,
+    condvar: Condvar,
+}
+
+/// Очередь воспроизведения и фоновый поток-плеер (создаются лениво).
+static QUEUE: OnceLock<&'static Queue> = OnceLock::new();
+
+/// Играет ли плеер сейчас звук шага (для коалесинга быстрых нажатий).
+static PLAYING_STEP: AtomicBool = AtomicBool::new(false);
 
 /// Системный аудио-плеер (определяется один раз за процесс).
 static PLAYER: OnceLock<Option<&'static str>> = OnceLock::new();
@@ -170,23 +181,51 @@ pub fn play(sfx: Sfx) {
     if !enabled() || env_disabled() {
         return;
     }
-    // try_send: если очередь забита — просто пропускаем звук.
-    let _ = queue().try_send(sfx);
+    let q = queue();
+    let mut items = q.mutex.lock().unwrap();
+    // Коалесинг шагов: пока шаг ждёт в очереди или играет, новый шаг
+    // молча отбрасывается — быстрые нажатия не копят «хвост» звуков.
+    if sfx == Sfx::Step
+        && (items.contains(&Sfx::Step) || PLAYING_STEP.load(Ordering::Relaxed))
+    {
+        return;
+    }
+    items.push_back(sfx);
+    // Ограничение очереди: самые старые звуки отбрасываются, чтобы не
+    // проигрывать «хвост» давних событий.
+    while items.len() > QUEUE_CAPACITY {
+        items.pop_front();
+    }
+    drop(items);
+    q.condvar.notify_one();
 }
 
-/// Возвращает отправителя в очередь воспроизведения, при первом обращении
-/// запуская фоновый поток-плеер.
-fn queue() -> &'static SyncSender<Sfx> {
+/// Возвращает состояние очереди, при первом обращении запуская поток-плеер.
+fn queue() -> &'static Queue {
     QUEUE.get_or_init(|| {
-        let (tx, rx) = sync_channel::<Sfx>(QUEUE_CAPACITY);
+        // Утечка единственного экземпляра в кучу: получаем ссылку 'static,
+        // которую может безопасно захватить фоновый поток-плеер.
+        let q: &'static Queue = Box::leak(Box::new(Queue {
+            mutex: Mutex::new(VecDeque::new()),
+            condvar: Condvar::new(),
+        }));
         std::thread::spawn(move || {
             // Поток живёт столько же, сколько процесс: читает звуки из
             // очереди и проигрывает их строго по одному.
-            for sfx in rx {
+            loop {
+                let sfx = {
+                    let mut items = q.mutex.lock().unwrap();
+                    loop {
+                        if let Some(s) = items.pop_front() {
+                            break s;
+                        }
+                        items = q.condvar.wait(items).unwrap();
+                    }
+                };
                 play_blocking(sfx);
             }
         });
-        tx
+        q
     })
 }
 
@@ -196,6 +235,9 @@ fn play_blocking(sfx: Sfx) {
     let Some(player) = *PLAYER.get_or_init(detect_player) else {
         return; // системный плеер не найден — звук отключён
     };
+    if sfx == Sfx::Step {
+        PLAYING_STEP.store(true, Ordering::Relaxed);
+    }
     let wav = render_wav(preset(sfx), VOLUME);
     // Уникальное имя: pid + счётчик, чтобы не пересекаться с другими
     // процессами и параллельными вызовами.
@@ -205,6 +247,10 @@ fn play_blocking(sfx: Sfx) {
         FILE_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
     if std::fs::write(&path, &wav).is_err() {
+        // Флаг шага обязан быть сброшен на всех ветках выхода.
+        if sfx == Sfx::Step {
+            PLAYING_STEP.store(false, Ordering::Relaxed);
+        }
         return;
     }
 
@@ -223,6 +269,9 @@ fn play_blocking(sfx: Sfx) {
         .status();
     // Временный файл больше не нужен.
     let _ = std::fs::remove_file(&path);
+    if sfx == Sfx::Step {
+        PLAYING_STEP.store(false, Ordering::Relaxed);
+    }
 }
 
 /// Определяет системный плеер для текущей ОС.
