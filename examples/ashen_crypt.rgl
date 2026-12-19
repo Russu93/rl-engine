@@ -1,0 +1,75 @@
+# ashen_crypt.rgl — сложное демо на движке rl_engine.
+#
+# Демонстрирует ВСЕ новые возможности волны 1 «Разминка»:
+#   * цветовая тема интерфейса (директива `theme`);
+#   * поверхности клеток (stone/soft/wet) — разные звуки шага;
+#   * расширенные звуковые события (step_soft, step_wet, wait, spell);
+#   * полный набор событий Lua-скрипта, включая новые
+#     on_enter_tile, on_key, on_wait, on_despawn;
+#   * хуки ввода (on_key видит все клавиши);
+#   * весь API мира: spawn/despawn/set_hp/set_attack/set_defense.
+#
+# Соберите:  rlc build examples/ashen_crypt.rgl
+# Запустите: ./ashen_crypt   (или rlc run examples/ashen_crypt.rgl)
+#
+# Цель: собрать все реликвии (*), пережив босса Пепельного Склепа.
+
+game "Ashen Crypt"
+size 40 16
+vision 7
+victory collect
+theme inferno
+
+msg "Вы входите в Пепельный Склеп..."
+msg "Соберите все реликвии (*) и останьтесь живы."
+msg "Клавиши: h — подсказка, f — заклинание, пробел — ждать."
+
+# ---- Тайлы мира ----------------------------------------------------------------
+# Поверхность (stone/soft/wet) задаёт звук шага на этой клетке.
+tile floor   .  gray       walk see  stone
+tile wall    #  dark_gray  solid opaque
+tile moss    ,  green      walk see  soft
+tile water   ~  blue       walk see  wet
+tile lava    %  orange     walk see  wet
+tile shrine  +  cyan       walk see  soft
+# ---- Тайлы сущностей -----------------------------------------------------------
+tile hero    @  yellow     walk see
+tile relic   *  gold       walk see
+tile goblin  g  red        walk see
+tile wraith  W  magenta    walk see
+tile boss    B  red        walk see
+
+map {
+"########################################"
+"#............#,,,,,,,,,,,,#~~~~~~~~~~~~#"
+"#............#,,,,,,,,,,+,#~+~~~~~~~~~~#"
+"#............#,,,,,,,,,,,,#~~~~~~~~~~~~#"
+"#.............,,,,,,,,,,,,.~~~~~~~~~~~~#"
+"#............#,,,,,,,,,,,,#~~~~~~~~~~~~#"
+"#............#,,,,,,,,,,,,#~~~~~~~~~~~~#"
+"#............#,,,,,,,,,,,,#~~~~~~~~~~~~#"
+"#............#,,,,,,,,,,,,#%%%%%%%%%%%%#"
+"#............#,,,,,,,,,,,,#%%%%%%%%%%%%#"
+"#............#,,,,,,,,,,,,#%%%%%%%%%%%%#"
+"#.............,,,,,,,,,,,,.%%%%%%%%%%%%#"
+"#............#,,,,,,,,,,,,#%%%%%%%%%%%%#"
+"#.+..........#,,,,,,,,,,,,#%%%%%%%%%%%%#"
+"#............#,,,,,,,,,,,,#%%%%%%%%%%%%#"
+"########################################"
+}
+
+# ---- Сущности ------------------------------------------------------------------
+# Герой и реликвии в зоне камня (слева).
+entity hero   Hero        3  3   hp 22 atk 5 def 2 player
+entity relic  Relic      10  6   item
+entity relic  Relic       4 12   item
+# Гоблины в мховой зоне (центр).
+entity goblin Goblin     18  4   hp 6  atk 3 def 1 hostile
+entity goblin Goblin     21 10   hp 6  atk 3 def 1 hostile
+# Босс и миньон в лавовой зоне (справа).
+entity boss   AshenLord   34  3   hp 30 atk 6 def 2 hostile
+entity wraith Wraith      30  9   hp 10 atk 4 def 1 hostile
+entity relic  Relic      36 13   item
+
+# ---- Lua-логика ----------------------------------------------------------------
+script "ashen_crypt.lua"
