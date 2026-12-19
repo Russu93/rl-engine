@@ -1,0 +1,46 @@
+# script_demo.rgl — пример игры на движке rl_engine с Lua-логикой.
+#
+# Соберите:  rlc build examples/script_demo.rgl
+# Запустите: ./script_demo     (или rlc run examples/script_demo.rgl)
+#
+# Отличие от tiny_dungeon: вся игровая логика (реакция на подбор золота,
+# счётчик убийств, подсказки по ходам, финальные сообщения) вынесена в
+# файл script_demo.lua и подключается директивой `script` внизу.
+#
+# Цель: собрать всё золото ($), не погибнув от гоблинов (g).
+
+game "Script Demo"
+size 24 10
+vision 8
+victory collect
+
+msg "Демо игровой логики на Lua."
+msg "Соберите всё золото и переживите гоблинов."
+
+tile floor   .  gray       walk see
+tile wall    #  dark_gray  solid opaque
+tile hero    @  yellow     walk see
+tile goblin  g  red        walk see
+tile gold    $  gold       walk see
+
+map {
+"########################"
+"#......................#"
+"#......................#"
+"#......................#"
+"#......................#"
+"#......................#"
+"#......................#"
+"#......................#"
+"#......................#"
+"########################"
+}
+
+entity hero   Hero    2 2   hp 20 atk 5 def 2 player
+entity goblin Goblin  16 5  hp 4  atk 2 def 0 hostile
+entity goblin Goblin  8 7   hp 4  atk 2 def 0 hostile
+entity gold   Gold    12 5  item
+entity gold   Gold    20 3  item
+
+# Подключение Lua-скрипта: путь разрешается относительно этого файла.
+script "script_demo.lua"

@@ -22,6 +22,7 @@
 //!            attack i16, defense i16, flags u8, name u16 длина + utf8
 //! player  u16               id сущности-игрока
 //! intro   u16 количество, затем для каждой строки: u16 длина + utf8
+//! script  u8 присутствие (0/1); при 1: u32 длина + utf8 исходника Lua (v2)
 //! ```
 
 use crate::entity::{Ai, Entity};
@@ -32,7 +33,8 @@ use crate::tile::{Color, TileDef};
 /// Сигнатура формата: первые 4 байта любого `.rlpack`.
 const MAGIC: &[u8; 4] = b"RLPK";
 /// Текущая версия формата (увеличивается при несовместимых изменениях).
-const VERSION: u16 = 1;
+/// v2 добавляет Lua-скрипт игровой логики в конец контейнера.
+const VERSION: u16 = 2;
 
 /// Записывает строку в выходной буфер: длина (u16) + UTF-8 байты.
 fn write_str(out: &mut Vec<u8>, s: &str) {
@@ -138,6 +140,19 @@ pub fn pack(def: &GameDef) -> Vec<u8> {
         write_str(&mut out, line);
     }
 
+    // --- Lua-скрипт игровой логики (формат v2) ---
+    // Присутствие скрипта кодируется одним байтом; затем длина (u32) и
+    // UTF-8 исходника. Пустой скрипт не пишем (экономия байт).
+    match &def.script {
+        Some(src) => {
+            out.push(1);
+            let b = src.as_bytes();
+            out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+            out.extend_from_slice(b);
+        }
+        None => out.push(0),
+    }
+
     out
 }
 
@@ -152,9 +167,9 @@ pub fn unpack(buf: &[u8]) -> Result<GameDef, String> {
         return Err("not an .rlpack file (bad magic)".into());
     }
     pos += 4;
-    // Проверяем версию формата.
+    // Проверяем версию формата: поддерживаются v1 (без скрипта) и v2 (со скриптом).
     let version = read_u16(buf, &mut pos)?;
-    if version != VERSION {
+    if version != 1 && version != VERSION {
         return Err(format!("unsupported pack version {}", version));
     }
     let name = read_str(buf, &mut pos)?;
@@ -240,6 +255,26 @@ pub fn unpack(buf: &[u8]) -> Result<GameDef, String> {
         intro.push(read_str(buf, &mut pos)?);
     }
 
+    // --- Lua-скрипт (только в формате v2; в v1 его не было) ---
+    let script = if version >= 2 {
+        let present = read_u8(buf, &mut pos)?;
+        if present == 0 {
+            None
+        } else {
+            let len = read_u32(buf, &mut pos)? as usize;
+            if pos + len > buf.len() {
+                return Err("script overruns pack".into());
+            }
+            let src = std::str::from_utf8(&buf[pos..pos + len])
+                .map_err(|_| "invalid utf8 in pack script")?
+                .to_string();
+            // script — последнее поле контейнера; двигать pos дальше не нужно.
+            Some(src)
+        }
+    } else {
+        None
+    };
+
     Ok(GameDef {
         name,
         width,
@@ -251,6 +286,7 @@ pub fn unpack(buf: &[u8]) -> Result<GameDef, String> {
         player_id,
         victory,
         intro,
+        script,
     })
 }
 
@@ -319,5 +355,19 @@ mod tests {
         assert_eq!(back.map.tiles, def.map.tiles);
         assert_eq!(back.player_id, def.player_id);
         assert_eq!(back.victory, def.victory);
+    }
+
+    #[test]
+    fn script_roundtrip() {
+        // Lua-скрипт должен пережить бинарный round-trip.
+        let mut def = demo_def();
+        def.script = Some("function on_start(world) world.say('привет') end".into());
+        let bytes = pack(&def);
+        let back = unpack(&bytes).expect("unpack");
+        assert_eq!(back.script, def.script);
+        // Игра без скрипта тоже корректно упаковывается и распаковывается.
+        let def2 = demo_def();
+        let back2 = unpack(&pack(&def2)).expect("unpack");
+        assert_eq!(back2.script, None);
     }
 }

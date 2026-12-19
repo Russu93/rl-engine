@@ -87,3 +87,34 @@ fn collecting_all_gold_wins() {
     assert!(game.over, "game should be over");
     assert!(game.won, "collecting all gold should win");
 }
+
+#[test]
+fn script_demo_parses_packs_and_runs_lua() {
+    // Демо с Lua-скриптом: парсим с базой, чтобы директива `script` нашла .lua.
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let path = base.join("script_demo.rgl");
+    let src = std::fs::read_to_string(&path).expect("read script demo");
+
+    let def = parser::parse_with_base(&src, Some(base.as_path())).expect("parse script demo");
+    assert!(def.script.is_some(), "script directive should attach Lua source");
+
+    // Round-trip pack/unpack должен сохранить скрипт без потерь.
+    let bytes = rl_engine::pack::pack(&def);
+    let back = rl_engine::pack::unpack(&bytes).expect("unpack");
+    assert_eq!(back.script, def.script);
+
+    // Headless-прогон: обработчик on_start должен отработать и писать в журнал.
+    let mut game = Game::new(def);
+    assert!(
+        game.log.iter().any(|m| m.contains("Скрипт активен")),
+        "on_start handler should run and log a message"
+    );
+
+    // Несколько ходов не должны ломать игру со скриптом.
+    for _ in 0..50 {
+        if game.over {
+            break;
+        }
+        game.step(Input::Wait);
+    }
+}

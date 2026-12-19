@@ -105,7 +105,7 @@ target/release/rlc         # компилятор рогаликов
 |---|---|
 | `cargo: command not found` | Rust не установлен или `PATH` не содержит `~/.cargo/bin` |
 | Игра не запускается, экран мигает | запуск без TTY (например, `./tiny_dungeon < /dev/null`); нужен интерактивный терминал |
-| `unknown directive '...'` | опечатка в директиве; допустимы: `game`, `size`, `vision`, `victory`, `msg`, `tile`, `map`, `entity` |
+| `unknown directive '...'` | опечатка в директиве; допустимы: `game`, `size`, `vision`, `victory`, `msg`, `tile`, `map`, `entity`, `script` |
 | `tile: unknown color '...'` | неизвестное имя цвета; список — в [Кодексе](rgl-language.md#доступные-цвета) |
 | `missing 'size' directive` / `missing 'map' block` | не хватает обязательных директив |
 | `no entity marked 'player'` | ровно одна сущность должна иметь флаг `player` |
@@ -116,5 +116,6 @@ target/release/rlc         # компилятор рогаликов
 ## ➡️ Куда дальше
 
 * [📜 Кодекс подземелий](rgl-language.md) — синтаксис `.rgl` во всех деталях.
+* [🔮 Книга заклинаний](scripting.md) — Lua-скрипты: своя игровая логика.
 * [🗺 Первый квест](first-project-guide.md) — соберите свою игру с нуля.
 * [🛠 Мастерская интерфейсов](ui-toolkit.md) — меню, диалоги, полосы прогресса.

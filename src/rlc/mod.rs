@@ -78,7 +78,10 @@ fn read_source(path: &str) -> Result<String, String> {
 /// существовать в массиве тайлов.
 fn parse_file(path: &str) -> Result<crate::game::GameDef, String> {
     let src = read_source(path)?;
-    let def = parser::parse(&src)?;
+    // Базовый каталог — папка, где лежит .rgl: из него разрешаются пути
+    // в директиве `script`.
+    let base = Path::new(path).parent();
+    let def = parser::parse_with_base(&src, base)?;
     // Проверка целостности: тайл каждой сущности должен существовать.
     for e in &def.entities {
         if e.tile as usize >= def.tiles.len() {
@@ -95,13 +98,14 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
         .ok_or("usage: rlc check <game.rgl>")?;
     let def = parse_file(path)?;
     println!(
-        "ok: '{}' — {}x{}, {} tiles, {} entities, victory={:?}",
+        "ok: '{}' — {}x{}, {} tiles, {} entities, victory={:?}, script={}",
         def.name,
         def.width,
         def.height,
         def.tiles.len(),
         def.entities.len(),
-        def.victory
+        def.victory,
+        if def.script.is_some() { "lua" } else { "none" }
     );
     Ok(())
 }

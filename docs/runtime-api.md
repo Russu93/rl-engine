@@ -24,7 +24,8 @@ use rl_engine::{
 };
 ```
 
-Модули: `tile`, `map`, `entity`, `fov`, `term`, `ui`, `game`, `pack`, `rlc`.
+Модули: `tile`, `map`, `entity`, `fov`, `term`, `ui`, `game`, `sound`,
+`script`, `pack`, `rlc`.
 
 ---
 
@@ -44,6 +45,7 @@ use rl_engine::{
 | `player_id` | `u32` | id сущности-игрока |
 | `victory` | `Victory` | условие победы |
 | `intro` | `Vec<String>` | стартовые строки журнала |
+| `script` | `Option<String>` | исходник Lua-скрипта игровой логики (директива `script`) |
 
 ### `Victory`
 
@@ -211,6 +213,27 @@ sound::play(sound::Sfx::Victory); // не блокирует игровой ци
 
 ---
 
+## 🔮 `script` — Lua-скрипты игровой логики
+
+Игровая логика может жить в отдельном Lua-файле, подключённом к `.rgl`
+директивой `script "file.lua"`. Скрипт исполняется во встроенной VM Lua 5.4
+(крейт `mlua`); полный гид по событиям и API — в
+[🔮 Книге заклинаний](scripting.md).
+
+| Тип / функция | Назначение |
+|---|---|
+| `script::Script::new(source, map, tiles)` | скомпилировать и выполнить скрипт |
+| `script::Script::fire(event, snap, args)` | породить событие (вызвать обработчик) |
+| `script::Script::take_commands()` | забрать очередь команд от скрипта |
+| `script::Command` | команда: `Say`, `Sfx`, `Spawn`, `Despawn`, `SetHp`, `SetAttack`, `SetDefense` |
+| `script::EventArgs` | аргументы события: `None`, `Move`, `Pickup`, `Attack`, `Kill`, `Hurt`, `End` |
+| `script::WorldSnapshot` | снимок состояния для сборки таблицы `world` |
+
+`Game` сам дёргает `fire_script` в нужный момент партии; вручную это нужно
+только при собственной интеграции.
+
+---
+
 ## 📦 `pack` — бинарный контейнер `.rlpack`
 
 | Функция | Назначение |
@@ -222,7 +245,7 @@ sound::play(sound::Sfx::Victory); // не блокирует игровой ци
 
 ```text
 magic   "RLPK"            4 байта
-version u16               версия формата (сейчас 1)
+version u16               версия формата (сейчас 2)
 name    u16 длина + utf8  название игры
 width   u16, height u16   размер карты
 vision  i16               радиус обзора
@@ -235,7 +258,11 @@ entities u16 количество, затем по каждой:
            attack i16, defense i16, flags u8, name u16+utf8
 player  u16               id сущности-игрока
 intro   u16 количество, затем строки u16+utf8
+script  u8 присутствие (0/1); при 1: u32 длина + utf8 исходника Lua (v2)
 ```
+
+Читатель принимает версии 1 и 2: старые пакеты (без скрипта) открываются
+как раньше, у них `GameDef.script = None`.
 
 ---
 
@@ -295,5 +322,6 @@ assert!(ansi.contains("\x1b[38;2;"));
 
 ## ➡️ Куда дальше
 
+* [🔮 Книга заклинаний](scripting.md) — Lua-скрипты: события и API мира.
 * [🛠 Мастерская интерфейсов](ui-toolkit.md) — все UI-виджеты с примерами.
 * [🏰 Чердаки башни](architecture.md) — как это всё устроено внутри.

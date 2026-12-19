@@ -29,14 +29,15 @@ const PAGES = [
     <div class="table-wrap"><table>
       <tr><th>Свойство</th><th>Значение</th></tr>
       <tr><td>Язык</td><td>Rust (edition 2021)</td></tr>
-      <tr><td>Зависимости</td><td>одна — <code>crossterm</code> (raw-режим и клавиши)</td></tr>
+      <tr><td>Зависимости</td><td><code>crossterm</code> (raw-режим и клавиши) + <code>mlua</code> (встроенный Lua 5.4)</td></tr>
       <tr><td>Рендер</td><td>собственный ANSI truecolor-слой (<code>ScreenBuffer</code>)</td></tr>
       <tr><td>Формат описания игры</td><td><code>.rgl</code> — построчные директивы</td></tr>
       <tr><td>Формат ресурсов</td><td><code>.rlpack</code> — бинарный архив (магия <code>RLPK</code>)</td></tr>
       <tr><td>Компилятор</td><td><code>rlc</code> — build / pack / run / check</td></tr>
       <tr><td>Интерфейс</td><td>меню, пауза, справка, диалоги, HUD-полосы (модуль <code>ui</code>)</td></tr>
       <tr><td>Звук</td><td>процедурные 8-bit эффекты без зависимостей (модуль <code>sound</code>)</td></tr>
-      <tr><td>Тесты</td><td><code>cargo test</code> — парсер, pack, логика, рендер, экраны</td></tr>
+      <tr><td>Скрипты</td><td>игровая логика на Lua 5.4 во встроенной VM (модуль <code>script</code>)</td></tr>
+      <tr><td>Тесты</td><td><code>cargo test</code> — парсер, pack, логика, скрипты, рендер, экраны</td></tr>
       <tr><td>Лицензия</td><td>PolyForm Noncommercial 1.0.0</td></tr>
     </table></div>
 
@@ -56,6 +57,11 @@ const PAGES = [
         <span class="card-icon">🧙</span>
         <span class="card-title">Гримуар рантайма</span>
         <span class="card-desc">API rl_engine: GameDef, Game, Entity, Input, headless</span>
+      </a>
+      <a class="card" href="#/scripting">
+        <span class="card-icon">🔮</span>
+        <span class="card-title">Книга заклинаний</span>
+        <span class="card-desc">Lua-скрипты: события, world, API действий</span>
       </a>
       <a class="card" href="#/ui-toolkit">
         <span class="card-icon">🛠</span>
@@ -268,6 +274,7 @@ target/release/rlc         <span class="cm"># компилятор рогали�
       <tr><td><code>tile &lt;id&gt; &lt;символ&gt; &lt;цвет&gt; [флаги]</code></td><td>тип клетки</td><td><span class="badge blood">да</span></td></tr>
       <tr><td><code>map { ... }</code></td><td>блок с картой</td><td><span class="badge blood">да</span></td></tr>
       <tr><td><code>entity &lt;тайл&gt; &lt;имя&gt; &lt;x&gt; &lt;y&gt; [флаги]</code></td><td>сущность на карте</td><td><span class="badge blood">да</span></td></tr>
+      <tr><td><code>script "&lt;файл.lua&gt;"</code></td><td>Lua-скрипт игровой логики</td><td>нет</td></tr>
     </table></div>
 
     <h2>Мир: game, size, vision, victory, msg</h2>
@@ -386,6 +393,27 @@ entity gold   Gold   21 3  item</pre>
     <p>Идентификаторы сущностей присваиваются по порядку (1, 2, 3, …); игрок
     находится по <code>GameDef.player_id</code>.</p>
 
+    <h2>Скрипт игровой логики: script</h2>
+    <div class="code-block">
+      <div class="code-head"><span>синтаксис</span></div>
+      <pre>script "&lt;файл.lua&gt;"</pre>
+    </div>
+    <p>Подключает <strong>Lua-скрипт</strong> с игровой логикой: обработчики событий
+    (<code>on_turn</code>, <code>on_pickup</code>, <code>on_kill</code>, …), свои правила,
+    спавн сущностей, сообщения и звуки. Скрипт исполняется во встроенной VM Lua 5.4 —
+    установленный Lua не нужен.</p>
+    <ul>
+      <li>путь разрешается относительно каталога, где лежит <code>.rgl</code>;</li>
+      <li>допустима ровно одна директива <code>script</code> на игру;</li>
+      <li>скрипт вшивается в <code>.rlpack</code> (формат v2) и в нативный бинарник.</li>
+    </ul>
+    <div class="callout gold">
+      <div class="callout-icon">🔮</div>
+      <p>Полное описание событий, таблицы <code>world</code> и API — на странице
+      <a href="#/scripting">Книга заклинаний</a>. Рабочий пример —
+      <code>examples/script_demo.rgl</code> + <code>examples/script_demo.lua</code>.</p>
+    </div>
+
     <h2>Типичные ошибки парсера</h2>
     <div class="table-wrap"><table>
       <tr><th>Сообщение</th><th>Причина</th></tr>
@@ -395,11 +423,13 @@ entity gold   Gold   21 3  item</pre>
       <tr><td><code>tile: unknown flag</code></td><td>опечатка во флаге тайла</td></tr>
       <tr><td><code>entity: unknown tile</code></td><td>тайл с таким именем не объявлен</td></tr>
       <tr><td><code>unterminated map block</code></td><td>не хватает <code>}</code> у блока map</td></tr>
+      <tr><td><code>only one 'script' directive allowed</code></td><td>в файле две директивы script</td></tr>
+      <tr><td><code>cannot read script '...'</code></td><td>файл скрипта не найден или не читается</td></tr>
     </table></div>
 
     <p>
       <a class="btn" href="#/runtime-api">🧙 Гримуар рантайма</a>
-      <a class="btn secondary" href="#/first-project-guide">🗺 Первый квест</a>
+      <a class="btn secondary" href="#/scripting">🔮 Книга заклинаний</a>
     </p>
   `
 },
@@ -449,6 +479,7 @@ entity gold   Gold   21 3  item</pre>
       <tr><td><code>player_id</code></td><td>u32</td><td>id сущности-игрока</td></tr>
       <tr><td><code>victory</code></td><td>Victory</td><td>условие победы</td></tr>
       <tr><td><code>intro</code></td><td>Vec&lt;String&gt;</td><td>стартовые строки журнала</td></tr>
+      <tr><td><code>script</code></td><td>Option&lt;String&gt;</td><td>исходник Lua-скрипта игровой логики (директива <code>script</code>)</td></tr>
     </table></div>
 
     <h3>Victory</h3>
@@ -576,6 +607,23 @@ sound::set_enabled(<span class="kw">true</span>);
 sound::play(sound::Sfx::Victory); <span class="cm">// не блокирует игровой цикл</span></code></pre>
     </div>
 
+    <h2>script — Lua-скрипты игровой логики</h2>
+    <p>Игровая логика может жить в отдельном Lua-файле, подключённом к <code>.rgl</code>
+    директивой <code>script "file.lua"</code>. Скрипт исполняется во встроенной VM
+    Lua 5.4 (крейт <code>mlua</code>); полный гид — в
+    <a href="#/scripting">🔮 Книге заклинаний</a>.</p>
+    <div class="table-wrap"><table>
+      <tr><th>Тип / функция</th><th>Назначение</th></tr>
+      <tr><td><code>script::Script::new(source, map, tiles)</code></td><td>скомпилировать и выполнить скрипт</td></tr>
+      <tr><td><code>script::Script::fire(event, snap, args)</code></td><td>породить событие (вызвать обработчик)</td></tr>
+      <tr><td><code>script::Script::take_commands()</code></td><td>забрать очередь команд от скрипта</td></tr>
+      <tr><td><code>script::Command</code></td><td>Say, Sfx, Spawn, Despawn, SetHp, SetAttack, SetDefense</td></tr>
+      <tr><td><code>script::EventArgs</code></td><td>None, Move, Pickup, Attack, Kill, Hurt, End</td></tr>
+      <tr><td><code>script::WorldSnapshot</code></td><td>снимок состояния для таблицы world</td></tr>
+    </table></div>
+    <p><code>Game</code> сам дёргает <code>fire_script</code> в нужный момент партии;
+    вручную это нужно только при собственной интеграции.</p>
+
     <h2>Headless-симуляция</h2>
     <p><code>Game</code> не зависит от терминала — партию можно прогнать в тестах:</p>
     <div class="code-block">
@@ -595,6 +643,205 @@ sound::play(sound::Sfx::Victory); <span class="cm">// не блокирует и
     <p>
       <a class="btn" href="#/ui-toolkit">🛠 Мастерская интерфейсов</a>
       <a class="btn secondary" href="#/architecture">🏰 Чердаки башни</a>
+    </p>
+  `
+},
+
+/* ─────────────────────────── КНИГА ЗАКЛИНАНИЙ (LUA) ─────────────────────────── */
+{
+  id: "scripting",
+  icon: "🔮",
+  title: "Книга заклинаний — Lua-скриптинг",
+  subtitle: "своя игровая логика на Lua: события, world, API действий",
+  html: `
+    <div class="page-header">
+      <h1 class="page-title">🔮 Книга заклинаний</h1>
+      <p class="page-subtitle">Lua-скриптинг игровой логики</p>
+    </div>
+
+    <p><code>.rgl</code> описывает <strong>мир</strong>: тайлы, карту, сущности и условие
+    победы. Когда игре нужны <strong>свои правила</strong> — месть подземелья за поднятое
+    золото, ярость босса на половине здоровья, реакция на каждое действие героя —
+    на помощь приходят <strong>Lua-скрипты</strong>: отдельный <code>.lua</code>-файл с
+    логикой, подключаемый директивой <code>script</code>. Скрипт исполняется во
+    <strong>встроенной VM Lua 5.4</strong> (крейт <code>mlua</code>, vendored) — установленный
+    Lua не нужен, бинарник остаётся самодостаточным.</p>
+
+    <h2>Как это работает</h2>
+    <div class="code-block">
+      <div class="code-head"><span>поток</span></div>
+      <pre>.rgl (мир) ──► script "logic.lua" ──► парсер ──► GameDef.script
+                                                  │
+.rlpack (v2, скрипт внутри) ◄─────────────────────┘
+                                                  │
+                              Game: событие ──► fire_script("on_*")
+                                                  │
+                              Lua-обработчик ──► команды (say/spawn/...)
+                                                  │
+                              движок применяет команды ──► журнал, мир</pre>
+    </div>
+    <ol>
+      <li>Директива <code>script "logic.lua"</code> подключает файл (путь — относительно
+          самого <code>.rgl</code>).</li>
+      <li>Скрипт вшивается в <code>.rlpack</code> (формат v2) и в бинарник.</li>
+      <li>Движок порождает <strong>события</strong> и вызывает одноимённые функции скрипта.</li>
+      <li>Скрипт <strong>складывает команды</strong> в очередь, а движок применяет их после
+          возврата обработчика.</li>
+    </ol>
+
+    <h2>Подключение: директива script</h2>
+    <div class="code-block">
+      <div class="code-head"><span>.rgl</span></div>
+      <pre>script "logic.lua"</pre>
+    </div>
+    <ul>
+      <li>путь разрешается относительно каталога, где лежит <code>.rgl</code>;</li>
+      <li>допустима <strong>ровно одна</strong> директива <code>script</code> на игру;</li>
+      <li>ошибка чтения или синтаксиса Lua — ошибка компиляции игры;</li>
+      <li>ошибка выполнения верхнего уровня попадает в журнал — партия идёт без скрипта.</li>
+    </ul>
+    <div class="code-block">
+      <div class="code-head"><span>bash</span></div>
+      <pre>./target/release/rlc check examples/script_demo.rgl
+<span class="cm"># ok: 'Script Demo' — 24x10, 5 tiles, 5 entities, victory=CollectAllItems, script=lua</span></pre>
+    </div>
+
+    <h2>События</h2>
+    <p>Обработчик — <strong>глобальная Lua-функция</strong> с именем события. Первый
+    аргумент всегда таблица <code>world</code>.</p>
+    <div class="table-wrap"><table>
+      <tr><th>Событие</th><th>Обработчик</th><th>Аргументы</th></tr>
+      <tr><td>начало игры</td><td><code>on_start</code></td><td><code>world</code></td></tr>
+      <tr><td>конец полного хода</td><td><code>on_turn</code></td><td><code>world</code></td></tr>
+      <tr><td>игрок сдвинулся</td><td><code>on_move</code></td><td><code>world, x, y</code></td></tr>
+      <tr><td>подобран предмет</td><td><code>on_pickup</code></td><td><code>world, имя_предмета, x, y</code></td></tr>
+      <tr><td>атака</td><td><code>on_attack</code></td><td><code>world, атакующий, цель, урон</code></td></tr>
+      <tr><td>сущность погибла</td><td><code>on_kill</code></td><td><code>world, имя_жертвы, x, y</code></td></tr>
+      <tr><td>игрок получил урон</td><td><code>on_hurt</code></td><td><code>world, урон, атакующий</code></td></tr>
+      <tr><td>игра закончилась</td><td><code>on_end</code></td><td><code>world, won</code></td></tr>
+    </table></div>
+    <p>Неопределённый обработчик — не ошибка: событие просто проходит мимо.</p>
+
+    <h2>Таблица world</h2>
+    <div class="table-wrap"><table>
+      <tr><th>Поле</th><th>Смысл</th></tr>
+      <tr><td><code>turn</code></td><td>номер текущего хода</td></tr>
+      <tr><td><code>width</code>, <code>height</code></td><td>размер карты в клетках</td></tr>
+      <tr><td><code>player</code></td><td>таблица игрока</td></tr>
+      <tr><td><code>entities</code></td><td>все живые сущности</td></tr>
+      <tr><td><code>items_left</code></td><td>сколько предметов ещё не подобрано</td></tr>
+      <tr><td><code>hostiles_left</code></td><td>сколько враждебных сущностей живо</td></tr>
+    </table></div>
+
+    <h3>Сущность</h3>
+    <div class="table-wrap"><table>
+      <tr><th>Поле</th><th>Смысл</th></tr>
+      <tr><td><code>id</code></td><td>идентификатор (для despawn / set_*)</td></tr>
+      <tr><td><code>name</code>, <code>tile</code></td><td>имя и имя тайла</td></tr>
+      <tr><td><code>x</code>, <code>y</code></td><td>координаты</td></tr>
+      <tr><td><code>hp</code>, <code>max_hp</code></td><td>здоровье и максимум</td></tr>
+      <tr><td><code>attack</code>, <code>defense</code></td><td>атака и защита</td></tr>
+      <tr><td><code>alive</code></td><td>жива ли сущность</td></tr>
+      <tr><td><code>is_player</code>, <code>is_item</code>, <code>hostile</code></td><td>роли сущности</td></tr>
+    </table></div>
+
+    <h2>Функции API</h2>
+    <div class="table-wrap"><table>
+      <tr><th>Вызов</th><th>Что делает</th></tr>
+      <tr><td><code>world.tile(x, y)</code></td><td>имя тайла в клетке (<code>nil</code> — вне карты)</td></tr>
+      <tr><td><code>world.walkable(x, y)</code></td><td>проходима ли клетка</td></tr>
+      <tr><td><code>world.say(msg)</code></td><td>строка в игровой журнал</td></tr>
+      <tr><td><code>world.sfx(name)</code></td><td>звук: step, pickup, attack, hurt, kill, victory, defeat, menu_move, menu_select</td></tr>
+      <tr><td><code>world.spawn(spec)</code></td><td>создать сущность (обязательны <code>tile</code>, <code>x</code>, <code>y</code>)</td></tr>
+      <tr><td><code>world.despawn(id)</code></td><td>убрать сущность</td></tr>
+      <tr><td><code>world.set_hp(id, hp)</code></td><td>изменить здоровье</td></tr>
+      <tr><td><code>world.set_attack(id, v)</code></td><td>изменить атаку</td></tr>
+      <tr><td><code>world.set_defense(id, v)</code></td><td>изменить защиту</td></tr>
+    </table></div>
+    <p>Поля <code>spawn</code>: <code>tile</code>, <code>x</code>, <code>y</code> обязательны;
+    <code>name</code>, <code>hp</code> (1), <code>max_hp</code>, <code>attack</code> (0),
+    <code>defense</code> (0), <code>hostile</code> (false), <code>item</code> (false) — нет.</p>
+
+    <h2>Команды: почему не «здесь и сейчас»</h2>
+    <p>Вызовы <code>say</code>, <code>spawn</code>, <code>set_hp</code>… <strong>накапливаются
+    в очереди</strong>, а движок применяет их после успешного возврата обработчика.
+    Если обработчик упал с ошибкой, половинно применённых изменений не остаётся —
+    состояние мира остаётся согласованным.</p>
+
+    <h2>Безопасность</h2>
+    <div class="table-wrap"><table>
+      <tr><th>Защита</th><th>Механизм</th></tr>
+      <tr><td>Ошибки обработчиков</td><td>pcall-семантика: ошибка уходит в журнал, партия продолжается</td></tr>
+      <tr><td>Бесконечные циклы</td><td>хук по инструкциям VM: &gt; 10 млн инструкций — обработчик прерывается</td></tr>
+      <tr><td>Жор памяти</td><td>лимит состояния Lua — 16 МиБ</td></tr>
+    </table></div>
+
+    <h2>Пример: script_demo.lua</h2>
+    <div class="code-block">
+      <div class="code-head"><span>lua</span></div>
+      <pre><span class="cm">-- Счётчик убийств — переменная модуля (живёт всю партию).</span>
+local kills = 0
+
+function on_start(world)
+    world.say("Скрипт активен. Ход: " .. world.turn)
+    world.say("Цель: собрать золото. Осталось: " .. world.items_left)
+end
+
+<span class="cm">-- За каждое поднятое золото подземелье «мстит»: спавнит гоблина.</span>
+function on_pickup(world, item, x, y)
+    if item ~= "Gold" then return end
+    world.say("Золотая лихорадка! Из тени появляется гоблин...")
+    world.sfx("kill")
+    for dx = -1, 1 do
+        for dy = -1, 1 do
+            local nx, ny = world.player.x + dx, world.player.y + dy
+            if world.walkable(nx, ny) then
+                world.spawn({
+                    tile = "goblin", x = nx, y = ny,
+                    hp = 3, attack = 2, defense = 0, hostile = true,
+                })
+                return
+            end
+        end
+    end
+end
+
+function on_kill(world, victim, x, y)
+    if victim == "Goblin" then
+        kills = kills + 1
+        world.say("Гоблин повержен! Всего убито: " .. kills)
+    end
+end
+
+function on_end(world, won)
+    if won then
+        world.say("Победа! Убито гоблинов: " .. kills)
+        world.sfx("victory")
+    else
+        world.say("Поражение... Убито гоблинов: " .. kills)
+        world.sfx("defeat")
+    end
+end</pre>
+    </div>
+
+    <p>Запуск демо:</p>
+    <div class="code-block">
+      <div class="code-head"><span>bash</span></div>
+      <pre>./target/release/rlc run examples/script_demo.rgl
+<span class="cm"># или</span>
+./target/release/rlc build examples/script_demo.rgl -o script_demo &amp;&amp; ./script_demo</pre>
+    </div>
+
+    <div class="callout">
+      <div class="callout-icon">💡</div>
+      <p><strong>Подсказка гильдии:</strong> обработчик должен быть <strong>глобальной</strong>
+      функцией (<code>function on_turn(world) ... end</code>), а не <code>local</code> —
+      иначе движок его не увидит.</p>
+    </div>
+
+    <p>
+      <a class="btn" href="#/rgl-language">📜 Кодекс подземелий</a>
+      <a class="btn secondary" href="#/first-project-guide">🗺 Первый квест</a>
     </p>
   `
 },
@@ -779,7 +1026,9 @@ draw_frame(&amp;<span class="kw">mut</span> buf, Rect::new(<span class="nu">0</s
 ├── README.md                  <span class="cm"># главная страница летописи</span>
 ├── web/                       <span class="cm"># эта документация (HTML/CSS/JS)</span>
 ├── examples/
-│   └── tiny_dungeon.rgl       <span class="cm"># пример игры</span>
+│   ├── tiny_dungeon.rgl       <span class="cm"># пример игры</span>
+│   ├── script_demo.rgl        <span class="cm"># пример игры со скриптом</span>
+│   └── script_demo.lua        <span class="cm"># Lua-логика для примера</span>
 ├── src/
 │   ├── lib.rs                 <span class="cm"># публичный API и реэкспорты</span>
 │   ├── tile.rs                <span class="cm"># TileDef, Color, имена цветов</span>
@@ -789,6 +1038,7 @@ draw_frame(&amp;<span class="kw">mut</span> buf, Rect::new(<span class="nu">0</s
 │   ├── term.rs                <span class="cm"># рендер (ANSI truecolor) и ввод</span>
 │   ├── ui.rs                  <span class="cm"># UI-виджеты: Rect, Menu, Dialog…</span>
 │   ├── game.rs                <span class="cm"># GameDef, Game, цикл, экраны</span>
+│   ├── script.rs              <span class="cm"># Lua-скрипты: VM, события, world-API</span>
 │   ├── pack.rs                <span class="cm"># бинарный формат .rlpack</span>
 │   └── rlc/                   <span class="cm"># компилятор: parser, codegen, build</span>
 └── tests/
@@ -800,6 +1050,7 @@ draw_frame(&amp;<span class="kw">mut</span> buf, Rect::new(<span class="nu">0</s
       <tr><th>Слой</th><th>Модули</th><th>Ответственность</th></tr>
       <tr><td>Данные мира</td><td>tile, map, entity</td><td>что такое тайл, карта и сущность</td></tr>
       <tr><td>Правила</td><td>fov, game</td><td>обзор, ходы, бой, победа/поражение</td></tr>
+      <tr><td>Скриптинг</td><td>script</td><td>Lua 5.4 VM: события, world-API, команды от скрипта</td></tr>
       <tr><td>Представление</td><td>term, ui</td><td>буфер экрана, ANSI-рендер, ввод, виджеты</td></tr>
       <tr><td>Звук</td><td>sound</td><td>процедурные 8-bit эффекты (WAV-синтез + системный плеер)</td></tr>
       <tr><td>Хранилище</td><td>pack</td><td>бинарная сериализация GameDef</td></tr>
@@ -843,7 +1094,7 @@ draw_frame(&amp;<span class="kw">mut</span> buf, Rect::new(<span class="nu">0</s
     <div class="code-block">
       <div class="code-head"><span>раскладка</span></div>
       <pre>magic   "RLPK"            4 байта (сигнатура)
-version u16               версия формата (1)
+version u16               версия формата (2)
 name    u16 длина + utf8  название игры
 width   u16, height u16   размер карты
 vision  i16               радиус обзора
@@ -855,10 +1106,13 @@ entities u16 количество, затем по каждой:
            tile u16, x i16, y i16, hp i32, max_hp i32,
            attack i16, defense i16, flags u8, name u16+utf8
 player  u16               id сущности-игрока
-intro   u16 количество, затем строки u16+utf8</pre>
+intro   u16 количество, затем строки u16+utf8
+script  u8 присутствие (0/1); при 1: u32 длина + utf8 исходника Lua (v2)</pre>
     </div>
     <p>Флаги тайла: бит 0 = <code>walkable</code>, бит 1 = <code>transparent</code>.
     Флаги сущности: бит 0 = <code>player</code>, бит 1 = <code>item</code>, бит 2 = <code>hostile</code>.</p>
+    <p>Читатель принимает версии 1 и 2: пакеты v1 (без скрипта) открываются
+    как раньше, у них <code>script = None</code>.</p>
 
     <div class="callout blood">
       <div class="callout-icon">⚠️</div>
@@ -916,6 +1170,33 @@ intro   u16 количество, затем строки u16+utf8</pre>
     <p>Переходы описаны функцией <code>advance(game, original, screen, input)</code> —
     она чистая (без ввода-вывода), поэтому вся навигация тестируется headless.</p>
 
+    <h2>Скриптинг: как Lua живёт внутри</h2>
+    <div class="code-block">
+      <div class="code-head"><span>поток скрипта</span></div>
+      <pre>Game::step ──► событие (on_move / on_pickup / on_attack / …)
+                   │
+                   ▼
+        Game::fire_script(event, args)
+                   │  строит WorldSnapshot ──► таблица world в Lua
+                   ▼
+        Script::fire ──► Lua-обработчик (pcall-семантика)
+                   │        │
+                   │        └── world.say/spawn/set_hp… ──► очередь Command
+                   ▼
+        Game::apply_script_command ──► состояние игры, журнал, звуки</pre>
+    </div>
+    <ul>
+      <li><strong>Командный паттерн.</strong> Скрипт не мутирует <code>Game</code>
+          напрямую: API-функции кладут <code>Command</code> в очередь, а движок применяет
+          их <strong>после</strong> возврата обработчика — «половинных» изменений не бывает;</li>
+      <li><strong>Одна VM на партию.</strong> <code>Script</code> держит <code>mlua::Lua</code>;
+          таблица <code>world</code> пересобирается на каждое событие;</li>
+      <li><strong>Безопасность.</strong> Хук по инструкциям VM (10 млн на обработчик)
+          прерывает бесконечные циклы; лимит памяти Lua — 16 МиБ; ошибки обработчиков
+          уходят в игровой журнал, а не в панику.</li>
+    </ul>
+    <p>Подробности API — в <a href="#/scripting">🔮 Книге заклинаний</a>.</p>
+
     <h2>Точки роста</h2>
     <ul>
       <li><strong>Генерация уровней</strong> — процедурные комнаты/коридоры в .rgl;</li>
@@ -927,7 +1208,7 @@ intro   u16 количество, затем строки u16+utf8</pre>
 
     <p>
       <a class="btn" href="#/first-project-guide">🗺 Первый квест</a>
-      <a class="btn secondary" href="#/ui-toolkit">🛠 Мастерская интерфейсов</a>
+      <a class="btn secondary" href="#/scripting">🔮 Книга заклинаний</a>
     </p>
   `
 },
@@ -1106,6 +1387,7 @@ entity soul     Soul     <span class="nu">24 8</span>  item</pre>
       <tr><td>Компиляция в нативный бинарник</td><td>rlc build</td><td><span class="badge">шаг 9</span></td></tr>
       <tr><td>Headless-симуляция</td><td>Game, build_screen</td><td><span class="badge mana">шаг 12</span></td></tr>
       <tr><td>Свой интерфейс на Rust-API</td><td>rl_engine::ui</td><td><span class="badge mana">шаг 11</span></td></tr>
+      <tr><td>Скрипты игровой логики на Lua</td><td>script, события on_*</td><td><a href="#/scripting">🔮 Книга заклинаний</a></td></tr>
     </table></div>
 
     <h2>Шаг 11. Свой интерфейс через Rust-API</h2>
@@ -1180,7 +1462,55 @@ entity soul     Soul     <span class="nu">24 8</span>  item</pre>
       <p class="page-subtitle">новые записи добавляются сверху по ходу разработки</p>
     </div>
 
-    <h2>v0.1.4 — «Чистый экран» <span class="badge gold">текущая</span></h2>
+    <h2>v0.1.5 — «Книга заклинаний» <span class="badge gold">текущая</span></h2>
+    <h3>Движок</h3>
+    <ul>
+      <li><strong>Система скриптинга на Lua.</strong> Новый модуль <strong>script</strong>:
+          игровая логика описывается отдельным <code>.lua</code>-файлом и подключается
+          директивой <code>script "file.lua"</code>. Скрипт исполняется во
+          <strong>встроенной VM Lua 5.4</strong> (крейт <code>mlua</code>, vendored) —
+          установленный Lua не нужен, бинарник остаётся самодостаточным.</li>
+      <li><strong>События.</strong> Движок порождает <code>on_start</code>,
+          <code>on_turn</code>, <code>on_move</code>, <code>on_pickup</code>,
+          <code>on_attack</code>, <code>on_kill</code>, <code>on_hurt</code>,
+          <code>on_end</code>; обработчик — глобальная Lua-функция с первым
+          аргументом <code>world</code> (снимок состояния + API действий).</li>
+      <li><strong>API скрипта.</strong> Таблица <code>world</code>: состояние
+          (<code>turn</code>, <code>width</code>/<code>height</code>, <code>player</code>,
+          <code>entities</code>, <code>items_left</code>, <code>hostiles_left</code>)
+          и функции <code>tile</code>, <code>walkable</code>, <code>say</code>,
+          <code>sfx</code>, <code>spawn</code>, <code>despawn</code>, <code>set_hp</code>,
+          <code>set_attack</code>, <code>set_defense</code>.</li>
+      <li><strong>Командный паттерн.</strong> Скрипт не мутирует состояние напрямую:
+          команды копятся в очереди и применяются движком после возврата обработчика —
+          состояние мира согласовано даже при ошибках скрипта.</li>
+      <li><strong>Безопасность.</strong> pcall-семантика вызова обработчиков (ошибки — в
+          журнал, партия продолжается), хук по инструкциям VM против бесконечных циклов
+          (10 млн инструкций на обработчик), лимит памяти Lua — 16 МиБ.</li>
+      <li><strong>Формат .rlpack v2.</strong> Скрипт вшивается в контейнер (поле
+          <code>script</code>); читатель принимает версии 1 и 2 — старые пакеты
+          открываются как раньше.</li>
+      <li><strong>Парсер.</strong> Директива <code>script</code> с разрешением пути
+          относительно <code>.rgl</code>; <code>rlc check</code> печатает
+          <code>script=lua|none</code>.</li>
+      <li>Пример: <code>examples/script_demo.rgl</code> + <code>examples/script_demo.lua</code>
+          — подземелье, что мстит за каждое поднятое золото.</li>
+      <li>Тесты: 9 модульных тестов <code>script</code> (события, команды, ошибки,
+          лимиты VM) и сквозной интеграционный тест
+          <code>script_demo_parses_packs_and_runs_lua</code>.</li>
+    </ul>
+    <h3>Документация</h3>
+    <ul>
+      <li>Новая страница <a href="#/scripting">🔮 Книга заклинаний</a> — полный гид
+          по Lua-скриптингу: события, таблица <code>world</code>, API, безопасность,
+          примеры.</li>
+      <li><a href="#/rgl-language">Кодекс подземелий</a>: директива <code>script</code>,
+          ошибки парсера.</li>
+      <li><a href="#/architecture">Чердаки башни</a>: модуль <code>script</code>,
+          формат <code>.rlpack</code> v2, схема командного паттерна.</li>
+    </ul>
+
+    <h2>v0.1.4 — «Чистый экран»</h2>
     <h3>Исправления</h3>
     <ul>
       <li><strong>«Призрачные» символы.</strong> В <code>examples/tiny_dungeon.rgl</code>

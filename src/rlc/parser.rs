@@ -34,12 +34,24 @@ use crate::entity::{Ai, Entity};
 use crate::game::{GameDef, Victory};
 use crate::map::GameMap;
 use crate::tile::{color_by_name, TileDef};
+use std::path::Path;
 
 /// Разбирает исходник `.rgl` в структуру [`GameDef`].
 ///
 /// Возвращает ошибку с человекочитаемым сообщением, если синтаксис нарушен или
 /// не хватает обязательных директив (`size`, `map`, хотя бы один `player`).
+///
+/// Директива `script` без базового каталога вернёт ошибку: используйте
+/// [`parse_with_base`](parse_with_base) (её вызывает `rlc`).
 pub fn parse(source: &str) -> Result<GameDef, String> {
+    parse_with_base(source, None)
+}
+
+/// Разбирает `.rgl` с указанием базового каталога для файловых директив.
+///
+/// [`base`](Option) — каталог, относительно которого разрешается путь в
+/// директиве `script "file.lua"`. Абсолютные пути используются как есть.
+pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, String> {
     let lines: Vec<&str> = source.lines().collect();
 
     // Накапливаем данные по мере разбора строк.
@@ -53,6 +65,7 @@ pub fn parse(source: &str) -> Result<GameDef, String> {
     let mut entities: Vec<Entity> = Vec::new();
     let mut player_id: Option<u32> = None;
     let mut intro: Vec<String> = Vec::new();
+    let mut script: Option<String> = None;
 
     let mut i = 0usize;
     while i < lines.len() {
@@ -108,6 +121,34 @@ pub fn parse(source: &str) -> Result<GameDef, String> {
                 if tokens.len() >= 2 {
                     intro.push(tokens[1..].join(" "));
                 }
+            }
+            "script" => {
+                // script "file.lua" — путь к Lua-файлу с игровой логикой.
+                // Путь разрешается относительно базового каталога; абсолютные
+                // пути используются как есть.
+                if tokens.len() < 2 {
+                    return Err("expected: script \"<file.lua>\"".into());
+                }
+                if script.is_some() {
+                    return Err("only one 'script' directive allowed".into());
+                }
+                let path = Path::new(&tokens[1]);
+                let full = if path.is_absolute() {
+                    path.to_path_buf()
+                } else {
+                    match base {
+                        Some(b) => b.join(path),
+                        None => {
+                            return Err(
+                                "script: относительный путь требует базового каталога (используйте rlc)"
+                                    .into(),
+                            )
+                        }
+                    }
+                };
+                let src = std::fs::read_to_string(&full)
+                    .map_err(|e| format!("cannot read script '{}': {}", tokens[1], e))?;
+                script = Some(src);
             }
             "tile" => {
                 // Описание типа клетки.
@@ -177,6 +218,7 @@ pub fn parse(source: &str) -> Result<GameDef, String> {
         player_id,
         victory,
         intro,
+        script,
     })
 }
 
@@ -435,5 +477,53 @@ mod tests {
         assert_eq!(def.tiles.len(), 5);
         assert_eq!(def.entities.len(), 2);
         assert_eq!(def.player_id, 1);
+    }
+
+    /// Минимальный .rgl для тестов директивы `script` (без сущностей-монстров).
+    fn script_test_src() -> String {
+        [
+            "game \"Script test\"",
+            "size 3 3",
+            "tile floor . gray walk see",
+            "tile wall  # dark_gray solid opaque",
+            "tile hero  @ yellow walk see",
+            "map {",
+            "\"###\"",
+            "\"#.#\"",
+            "\"###\"",
+            "}",
+            "entity hero Hero 1 1 hp 10 atk 1 def 0 player",
+            "script \"game.lua\"",
+        ]
+        .join("\n")
+    }
+
+    #[test]
+    fn script_directive_without_base_fails() {
+        // Без базового каталога относительный путь к скрипту не разрешить.
+        let err = parse(&script_test_src()).expect_err("script без базы должен падать");
+        assert!(err.contains("базового каталога"), "непонятная ошибка: {}", err);
+    }
+
+    #[test]
+    fn script_directive_reads_file() {
+        // Временный каталог: game.lua + game.rgl.
+        let dir = std::env::temp_dir().join("rl_parser_script_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("game.lua"), "function on_start(world) world.say('hi') end")
+            .unwrap();
+
+        let def = parse_with_base(&script_test_src(), Some(dir.as_path())).expect("parse");
+        let src = def.script.expect("скрипт должен быть загружен");
+        assert!(src.contains("on_start"), "содержимое скрипта потеряно: {}", src);
+
+        // Двойная директива script — ошибка.
+        let doubled = script_test_src() + "\nscript \"other.lua\"";
+        let err = parse_with_base(&doubled, Some(dir.as_path()))
+            .expect_err("две директивы script — ошибка");
+        assert!(err.contains("only one"), "непонятная ошибка: {}", err);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

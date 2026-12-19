@@ -14,6 +14,7 @@ use crate::entity::{Ai, Entity};
 use crate::fov;
 use crate::map::GameMap;
 use crate::pack;
+use crate::script;
 use crate::sound::{self, Sfx};
 use crate::term::{self, Input, ScreenBuffer, Terminal};
 use crate::tile::{Color, TileDef};
@@ -63,6 +64,10 @@ pub struct GameDef {
     pub victory: Victory,
     /// Стартовые строки игрового журнала (показываются при запуске).
     pub intro: Vec<String>,
+    /// Исходник Lua-скрипта игровой логики (директива `script` в `.rgl`).
+    ///
+    /// `None` — игра живёт только на встроенной логике движка.
+    pub script: Option<String>,
 }
 
 /// Изменяемое состояние игры.
@@ -94,6 +99,8 @@ pub struct Game {
     /// очередь, а решает [`advance`] (экранный слой) или вызывающий код.
     /// Так [`Game::step`](Game::step) остаётся чистой и тестируемой headless.
     sfx: Vec<Sfx>,
+    /// Lua-скрипт игровой логики (если задан в описании игры).
+    script: Option<script::Script>,
 }
 
 impl Game {
@@ -109,6 +116,20 @@ impl Game {
             .iter()
             .filter(|e| e.ai == Ai::Hostile && !e.is_player)
             .count();
+        // Пытаемся загрузить Lua-скрипт, если он задан в описании игры.
+        // Ошибка не фатальна: игра продолжит без скрипта, а сообщение
+        // попадёт в журнал.
+        let mut script_error: Option<String> = None;
+        let loaded_script = match def.script.as_deref() {
+            Some(src) => match script::Script::new(src, &def.map, &def.tiles) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    script_error = Some(e);
+                    None
+                }
+            },
+            None => None,
+        };
         let mut g = Game {
             def,
             visible: HashSet::new(),
@@ -120,6 +141,7 @@ impl Game {
             items_total,
             hostiles_total,
             sfx: Vec::new(),
+            script: loaded_script,
         };
         // Пересчитываем обзор от стартовой позиции игрока.
         let (px, py) = {
@@ -131,6 +153,11 @@ impl Game {
         for m in &g.def.intro.clone() {
             g.log.push(m.clone());
         }
+        if let Some(e) = script_error {
+            g.log_msg(format!("Скрипт не загружен: {}", e));
+        }
+        // Событие начала игры: скрипт может добавить свои сообщения.
+        g.fire_script("on_start", script::EventArgs::None);
         g
     }
 
@@ -195,6 +222,137 @@ impl Game {
     /// события шага проигрываются и очередь опустошается.
     pub fn drain_sfx(&mut self) -> Vec<Sfx> {
         std::mem::take(&mut self.sfx)
+    }
+
+    /// Порождает событие Lua-скрипта (если скрипт загружен).
+    ///
+    /// Строит снимок мира, вызывает обработчик события и применяет команды,
+    /// накопленные скриптом. Ошибки обработчика попадают в журнал — партия
+    /// продолжается.
+    fn fire_script(&mut self, event: &str, args: script::EventArgs) {
+        if self.script.is_none() {
+            return;
+        }
+        // Снимок состояния мира для таблицы `world`.
+        let pi = self.player_index();
+        let snap = script::WorldSnapshot {
+            turn: self.turn,
+            width: self.def.width,
+            height: self.def.height,
+            player: &self.def.entities[pi],
+            entities: &self.def.entities,
+            items_left: self.remaining_items(),
+            hostiles_left: self.remaining_hostiles(),
+        };
+        let result = {
+            let scr = self.script.as_ref().expect("проверено выше");
+            scr.fire(event, &snap, &args)
+        };
+        if let Err(e) = result {
+            self.log_msg(format!("Ошибка скрипта [{}]: {}", event, e));
+        }
+        // Команды скрипта применяются после возврата обработчика.
+        let cmds = {
+            let scr = self.script.as_ref().expect("проверено выше");
+            scr.take_commands()
+        };
+        for cmd in cmds {
+            self.apply_script_command(cmd);
+        }
+    }
+
+    /// Применяет одну команду от Lua-скрипта к состоянию игры.
+    fn apply_script_command(&mut self, cmd: script::Command) {
+        match cmd {
+            script::Command::Say(msg) => self.log_msg(msg),
+            script::Command::Sfx(sfx) => self.sfx.push(sfx),
+            script::Command::Despawn(id) => {
+                // «Убрать» = пометить мёртвой: индексы сущностей остаются
+                // стабильными (в отличие от удаления из списка).
+                if let Some(e) = self.def.entities.iter_mut().find(|e| e.id == id) {
+                    e.hp = 0;
+                }
+            }
+            script::Command::SetHp { id, hp } => {
+                if let Some(e) = self.def.entities.iter_mut().find(|e| e.id == id) {
+                    e.hp = hp.min(e.max_hp);
+                }
+            }
+            script::Command::SetAttack { id, v } => {
+                if let Some(e) = self.def.entities.iter_mut().find(|e| e.id == id) {
+                    e.attack = v.max(0);
+                }
+            }
+            script::Command::SetDefense { id, v } => {
+                if let Some(e) = self.def.entities.iter_mut().find(|e| e.id == id) {
+                    e.defense = v.max(0);
+                }
+            }
+            script::Command::Spawn(spec) => self.spawn_entity(spec),
+        }
+        // Скрипт мог изменить количество предметов/врагов: пересчитываем
+        // счётчики HUD, чтобы прогресс-бары не разъезжались.
+        self.items_total = self.items_total.max(self.remaining_items());
+        self.hostiles_total = self.hostiles_total.max(self.remaining_hostiles());
+    }
+
+    /// Создаёт сущность по команде скрипта (с проверками).
+    ///
+    /// Неверные параметры (неизвестный тайл, координаты вне карты, занятая
+    /// клетка) отклоняются с сообщением в журнал.
+    fn spawn_entity(&mut self, spec: script::SpawnSpec) {
+        // Тайл должен быть объявлен в описании игры.
+        let tile_id = match self.def.tiles.iter().position(|t| t.name == spec.tile) {
+            Some(i) => i as u16,
+            None => {
+                self.log_msg(format!("Скрипт: неизвестный тайл '{}'.", spec.tile));
+                return;
+            }
+        };
+        // Координаты — внутри карты.
+        if spec.x < 0
+            || spec.y < 0
+            || spec.x as usize >= self.def.width
+            || spec.y as usize >= self.def.height
+        {
+            self.log_msg(format!(
+                "Скрипт: координаты ({}, {}) вне карты.",
+                spec.x, spec.y
+            ));
+            return;
+        }
+        // Клетка должна быть проходимой и свободной.
+        if !self.def.map.walkable(&self.def.tiles, spec.x, spec.y) {
+            self.log_msg(format!(
+                "Скрипт: клетка ({}, {}) непроходима.",
+                spec.x, spec.y
+            ));
+            return;
+        }
+        if self.creature_at(spec.x, spec.y).is_some() || self.item_at(spec.x, spec.y).is_some() {
+            self.log_msg(format!(
+                "Скрипт: клетка ({}, {}) занята.",
+                spec.x, spec.y
+            ));
+            return;
+        }
+        // Новый id — максимум существующих + 1.
+        let id = self.def.entities.iter().map(|e| e.id).max().unwrap_or(0) + 1;
+        let hp = spec.hp.max(1);
+        self.def.entities.push(Entity {
+            id,
+            tile: tile_id,
+            x: spec.x,
+            y: spec.y,
+            hp,
+            max_hp: spec.max_hp.max(hp),
+            attack: spec.attack.max(0),
+            defense: spec.defense.max(0),
+            name: spec.name,
+            is_player: false,
+            is_item: spec.item,
+            ai: if spec.hostile { Ai::Hostile } else { Ai::Static },
+        });
     }
 
     /// Индекс живого существа (не предмета) в клетке `(x, y)`, если он есть.
@@ -272,6 +430,10 @@ impl Game {
         // Победа/поражение проверяются после всех действий хода.
         self.check_end();
         self.turn += 1;
+        // Событие полного хода (пропускаем, если игра уже закончилась).
+        if !self.over {
+            self.fire_script("on_turn", script::EventArgs::None);
+        }
     }
 
     /// Пытается сдвинуть игрока на `(dx, dy)`.
@@ -297,6 +459,8 @@ impl Game {
         if self.def.map.walkable(&self.def.tiles, nx, ny) {
             self.player_mut().x = nx;
             self.player_mut().y = ny;
+            // Событие движения — до подбора (порядок событий естественный).
+            self.fire_script("on_move", script::EventArgs::Move { x: nx, y: ny });
             // Подбор уже добавит свой звук; шаг — тихий тик.
             if !self.pickup_at(nx, ny) {
                 self.sfx.push(Sfx::Step);
@@ -315,6 +479,12 @@ impl Game {
             self.def.entities[ii].hp = 0; // помечаем предмет подобранным
             self.log_msg(format!("Подобрано: {}.", name));
             self.sfx.push(Sfx::Pickup);
+            // Событие подбора: скрипт может отреагировать (наказать игрока
+            // и т.п.).
+            self.fire_script(
+                "on_pickup",
+                script::EventArgs::Pickup { item: name, x, y },
+            );
             return true;
         }
         false
@@ -353,6 +523,30 @@ impl Game {
                 "{} бьёт {} на {} (у {} {} HP)",
                 aname, dname, dmg, dname, dhp
             ));
+        }
+        // События боя: сам удар, затем смерть цели или урон игроку.
+        self.fire_script(
+            "on_attack",
+            script::EventArgs::Attack {
+                attacker: aname.clone(),
+                target: dname.clone(),
+                damage: dmg,
+            },
+        );
+        if !self.def.entities[di].alive() {
+            let (vx, vy) = {
+                let e = &self.def.entities[di];
+                (e.x, e.y)
+            };
+            self.fire_script(
+                "on_kill",
+                script::EventArgs::Kill { victim: dname, x: vx, y: vy },
+            );
+        } else if target_is_player {
+            self.fire_script(
+                "on_hurt",
+                script::EventArgs::Hurt { damage: dmg, attacker: aname },
+            );
         }
     }
 
@@ -436,6 +630,7 @@ impl Game {
             self.over = true;
             self.won = false;
             self.sfx.push(Sfx::Defeat);
+            self.fire_script("on_end", script::EventArgs::End { won: false });
             return;
         }
         match self.def.victory {
@@ -446,6 +641,7 @@ impl Game {
                     self.won = true;
                     self.log_msg("Всё золото собрано! Победа!".into());
                     self.sfx.push(Sfx::Victory);
+                    self.fire_script("on_end", script::EventArgs::End { won: true });
                 }
             }
             Victory::KillAllHostiles => {
@@ -455,6 +651,7 @@ impl Game {
                     self.won = true;
                     self.log_msg("Все враги повержены! Победа!".into());
                     self.sfx.push(Sfx::Victory);
+                    self.fire_script("on_end", script::EventArgs::End { won: true });
                 }
             }
         }
@@ -1029,6 +1226,7 @@ pub(crate) mod tests {
             player_id: 1,
             victory: Victory::CollectAllItems,
             intro: vec!["Добро пожаловать.".into()],
+            script: None,
         }
     }
 
