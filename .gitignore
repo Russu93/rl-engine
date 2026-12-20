@@ -6,6 +6,7 @@
 # build artifacts produced by `rlc build`
 tiny_dungeon
 ashen_crypt
+hollow_depths
 *.rlpack
 .DS_Store
 # приватная дорожная карта — не для репозитория

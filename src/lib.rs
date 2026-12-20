@@ -36,6 +36,8 @@ pub mod game;
 pub mod script;
 /// Бинарный контейнер ресурсов `.rlpack` (сериализация/десериализация).
 pub mod pack;
+/// Инвентарь игрока: предметы со стеками и ограниченным числом слотов.
+pub mod inventory;
 
 // ---- Модуль тулчейна -----------------------------------------------------------
 
@@ -55,6 +57,7 @@ pub use game::{run, run_from_pack, Game, GameDef};
 pub use tile::{Color, Surface, TileDef};
 pub use map::GameMap;
 pub use entity::{Ai, Entity};
+pub use inventory::{Inventory, Item};
 pub use ui::{
     draw_frame, Align, Dialog, DialogResult, FrameStyle, KeyHints, Label, Menu, MenuResult,
     ProgressBar, Rect, Size, Theme,

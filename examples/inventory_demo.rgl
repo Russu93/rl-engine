@@ -1,0 +1,68 @@
+# inventory_demo.rgl — демонстрация инвентаря (волна 2, пункт 1)
+#
+# Соберите её командой:  rlc build examples/inventory_demo.rgl -o inventory_demo
+# Или запустите без компиляции: rlc run examples/inventory_demo.rgl
+#
+# Что показывает этот пример:
+#   * подбор предмета кладёт его в инвентарь игрока;
+#   * одинаковые имена (Gold ×2, Potion ×2) складываются в ОДИН слот-стек —
+#     их 12 штук на карте, но в инвентаре они занимают только 10 слотов;
+#   * в журнале при подборе видно счётчик стека: «(в инвентаре: 2)».
+#
+# В инвентаре 10 слотов; уникальных имён ровно 10 — всё помещается и победа
+# (collect) достижима. Если бы уникальных имён было 11+, одиннадцатый предмет
+# не подобрался бы: в журнале появилось бы «Инвентарь полон».
+
+game "Inventory Demo"
+size 32 9
+vision 9
+victory collect
+
+msg "Демо инвентаря: шагните на предмет, чтобы подобрать его."
+msg "Одинаковые предметы (Gold, Potion) стекаются в один слот."
+msg "Слотов в инвентаре 10 — соберите все предметы и победите."
+
+tile floor  .  gray        walk see
+tile wall   #  dark_gray   solid opaque
+tile hero   @  yellow      walk see
+tile gold   $  gold        walk see
+tile potion !  magenta     walk see
+tile key    k  cyan        walk see
+tile sword  /  light_gray  walk see
+tile shield [  blue        walk see
+tile ring   o  yellow      walk see
+tile gem    *  cyan        walk see
+tile scroll ?  white       walk see
+tile bread  %  brown       walk see
+tile torch  t  orange      walk see
+
+map {
+"################################"
+"#..............................#"
+"#..............................#"
+"#..............................#"
+"#..............................#"
+"#..............................#"
+"#..............................#"
+"#..............................#"
+"################################"
+}
+
+entity hero   Hero   3 4   hp 10 atk 3 def 1 player
+
+# Верхний ряд предметов (y = 2)
+entity gold   Gold   5 2   item
+entity potion Potion 8 2   item
+entity key    Key    11 2  item
+entity sword  Sword  14 2  item
+entity shield Shield 17 2  item
+entity ring   Ring   20 2  item
+
+# Нижний ряд предметов (y = 6): Gold и Potion — дубликаты (стекание),
+# остальные — новые уникальные имена.
+entity gold   Gold   5 6   item
+entity potion Potion 8 6   item
+entity gem    Gem    11 6  item
+entity scroll Scroll 14 6  item
+entity bread  Bread  17 6  item
+entity torch  Torch  20 6  item

@@ -8,6 +8,7 @@
 
 use crate::entity::{Ai, Entity};
 use crate::fov;
+use crate::inventory::{Inventory, DEFAULT_SLOTS};
 use crate::map::GameMap;
 use crate::script;
 use crate::sound::Sfx;
@@ -20,6 +21,12 @@ use std::collections::{HashMap, HashSet};
 pub(super) const MIN_SCREEN_W: usize = 64;
 /// Высота нижней панели (HUD) в строках.
 pub(super) const HUD_H: usize = 7;
+/// Минимум строк, которые остаются под карту: панель не съедает весь экран.
+pub(super) const MIN_MAP_H: usize = 3;
+/// Минимальная ширина полосы прогресса в HUD.
+pub(super) const MIN_BAR_W: usize = 6;
+/// Максимальная ширина полосы прогресса в HUD (на широких экранах).
+pub(super) const MAX_BAR_W: usize = 40;
 
 /// Максимум раундов отложенных скриптовых событий за одно событие
 /// (защита от цепочек `on_despawn → despawn → on_despawn → ...`).
@@ -129,6 +136,8 @@ pub struct Game {
     /// События, накопленные при применении команд скрипта (например
     /// `on_despawn`); проигрываются после основного обработчика.
     pending_events: Vec<(String, script::EventArgs)>,
+    /// Инвентарь игрока: подобранные предметы с ограниченным числом слотов.
+    inventory: Inventory,
 }
 
 impl Game {
@@ -172,6 +181,7 @@ impl Game {
             script: loaded_script,
             script_busy: false,
             pending_events: Vec::new(),
+            inventory: Inventory::new(DEFAULT_SLOTS),
         };
         // Пересчитываем обзор от стартовой позиции игрока.
         let (px, py) = {
@@ -212,6 +222,11 @@ impl Game {
     fn player_mut(&mut self) -> &mut Entity {
         let i = self.player_index();
         &mut self.def.entities[i]
+    }
+
+    /// Инвентарь игрока: подобранные предметы.
+    pub fn inventory(&self) -> &Inventory {
+        &self.inventory
     }
 
     /// Пересчитывает видимость и исследованные клетки от точки `(px, py)`.
@@ -333,6 +348,8 @@ impl Game {
             Input::Back => "back".into(),
             Input::Quit => "quit".into(),
             Input::Char(c) => format!("char:{}", c),
+            // Изменение размера окна — служебное событие, скрипт не дёргаем.
+            Input::Resize => return,
         };
         self.fire_script("on_key", script::EventArgs::Key { key });
     }
@@ -498,8 +515,9 @@ impl Game {
             // Подтверждение, «назад» и буквенные хоткеи обрабатываются
             // экранным приложением (меню/диалоги), а не игровой логикой.
             // Важно: такие клавиши НЕ тратят ход — мир не должен шевелиться
-            // от случайного нажатия Enter или любой буквы.
-            Input::Confirm | Input::Back | Input::Char(_) => return,
+            // от случайного нажатия Enter или любой буквы. Сюда же относится
+            // служебное изменение размера окна.
+            Input::Confirm | Input::Back | Input::Char(_) | Input::Resize => return,
         }
         // Если ход игрока завершил игру (погиб/победил) — монстры не ходят.
         if self.over {
@@ -574,20 +592,29 @@ impl Game {
     /// и больше не участвовал в подсчётах. Возвращает `true`, если предмет
     /// действительно был подобран.
     fn pickup_at(&mut self, x: i32, y: i32) -> bool {
-        if let Some(ii) = self.item_at(x, y) {
-            let name = self.def.entities[ii].name.clone();
-            self.def.entities[ii].hp = 0; // помечаем предмет подобранным
-            self.log_msg(format!("Подобрано: {}.", name));
-            self.sfx.push(Sfx::Pickup);
-            // Событие подбора: скрипт может отреагировать (наказать игрока
-            // и т.п.).
-            self.fire_script(
-                "on_pickup",
-                script::EventArgs::Pickup { item: name, x, y },
-            );
-            return true;
+        let Some(ii) = self.item_at(x, y) else {
+            return false;
+        };
+        let (name, tile) = {
+            let e = &self.def.entities[ii];
+            (e.name.clone(), e.tile)
+        };
+        // Кладём предмет в инвентарь. Если все слоты заняты — предмет остаётся
+        // на карте, и подбор не происходит.
+        if self.inventory.add(&name, tile, 1) == 0 {
+            self.log_msg(format!("Инвентарь полон: «{}» не подобрать.", name));
+            return false;
         }
-        false
+        self.def.entities[ii].hp = 0; // помечаем предмет подобранным
+        let total = self.inventory.count_of(&name);
+        self.log_msg(format!("Подобрано: «{}» (в инвентаре: {}).", name, total));
+        self.sfx.push(Sfx::Pickup);
+        // Событие подбора: скрипт может отреагировать (наказать игрока и т.п.).
+        self.fire_script(
+            "on_pickup",
+            script::EventArgs::Pickup { item: name, x, y },
+        );
+        true
     }
 
     /// Атака: сущность `ai` бьёт сущность `di`.

@@ -1,0 +1,64 @@
+# bone_king.rgl — итоговая игра «Первого квеста»: «Склеп Костяного Короля»
+#
+# Запустить из исходника:  rlc run   examples/bone_king.rgl
+# Собрать бинарник:        rlc build examples/bone_king.rgl -o bone_king
+# Проверить:               rlc check examples/bone_king.rgl
+#
+# Что показывает:
+#   * тему inferno, стартовый журнал и победу collect;
+#   * поверхности stone / soft (мох) / wet (вода) и их звук шага;
+#   * инвентарь: Gold ×3 и Potion ×2 стекаются в слоты, Relic ×1 — третий;
+#   * Lua-скрипт bone_king.lua: on_start, on_enter_tile, on_pickup, on_key,
+#     on_kill, on_end, а также спавн и лечение через world.* API;
+#   * адаптивный экран: потяните окно — HUD, меню и карта подстроятся.
+
+game "Bone King"
+size 34 16
+vision 7
+victory collect
+theme inferno
+
+msg "Ты входишь в склеп Костяного Короля."
+msg "Собери всё золото, зелья и реликвию — и выберись живым."
+
+tile floor    .  gray       walk see  stone
+tile moss     ,  green      walk see  soft
+tile water    ~  blue       walk see  wet
+tile wall     #  dark_gray  solid opaque
+tile hero     @  yellow     walk see
+tile skeleton s  red        walk see
+tile gold     $  gold       walk see
+tile potion   !  magenta    walk see
+tile relic    *  cyan       walk see
+
+map {
+"##################################"
+"#................,,,,,,,,........#"
+"#................,,,,,,,,........#"
+"#................,,,,,,,,........#"
+"#...##...........,,,,,,,,........#"
+"#...##...........,,,,,,,,........#"
+"#................,,,,,,,,........#"
+"#................,,,,,,,,........#"
+"#................,,,,,,,,........#"
+"#................~~~~~~~~........#"
+"#..........##....~~~~~~~~....##..#"
+"#..........##....~~~~~~~~....##..#"
+"#................~~~~~~~~........#"
+"#................~~~~~~~~........#"
+"#................~~~~~~~~........#"
+"##################################"
+}
+
+entity hero     Hero     2 2   hp 14 atk 4 def 1 player
+entity skeleton Skeleton 14 12 hp 5  atk 2 def 0 hostile
+entity skeleton Skeleton 20 4  hp 5  atk 2 def 0 hostile
+entity skeleton Skeleton 28 3  hp 5  atk 2 def 0 hostile
+entity gold     Gold     8 8   item
+entity gold     Gold     19 13 item
+entity gold     Gold     12 1  item
+entity potion   Potion   6 12  item
+entity potion   Potion   22 10 item
+entity relic    Relic    31 12 item
+
+script "bone_king.lua"

@@ -12,7 +12,7 @@
 
 use crate::tile::Color;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
-use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+use crossterm::terminal::{disable_raw_mode, enable_raw_mode, size as crossterm_size};
 use std::fmt::Write as _;
 use std::io::{stdout, Write};
 
@@ -39,6 +39,10 @@ pub enum Input {
     Confirm,
     /// Назад / отмена (`Esc` или `Backspace`).
     Back,
+    /// Терминал изменил размер: нужно перерисовать кадр под новую геометрию.
+    ///
+    /// Ход при этом не тратится — действие чисто служебное.
+    Resize,
     /// Любой другой печатный символ (для хоткеев и буквенных команд).
     Char(char),
 }
@@ -256,12 +260,28 @@ pub fn buffer_to_ansi(buf: &ScreenBuffer) -> String {
 pub struct Terminal {
     /// Захвачен ли уже терминал (защита от двойного входа).
     entered: bool,
+    /// Размер `(cols, rows)` последнего нарисованного кадра.
+    ///
+    /// Нужен, чтобы при изменении размера окна затереть символы, оставшиеся
+    /// от предыдущего кадра.
+    last_size: Option<(usize, usize)>,
 }
 
 impl Terminal {
     /// Создаёт «пустой» терминал (ещё не захватывает TTY).
     pub fn new() -> Self {
-        Terminal { entered: false }
+        Terminal {
+            entered: false,
+            last_size: None,
+        }
+    }
+
+    /// Текущий размер терминала в символах `(cols, rows)`.
+    ///
+    /// Возвращает `None`, если размер неизвестен (stdout не TTY) — вызывающий
+    /// код подставляет свой запасной размер.
+    pub fn size(&self) -> Option<(usize, usize)> {
+        terminal_size()
     }
 
     /// Переводит терминал в raw-режим и переключается на альтернативный экран.
@@ -298,8 +318,19 @@ impl Terminal {
     }
 
     /// Отрисовывает буфер экрана в терминал.
+    ///
+    /// Если размер кадра изменился по сравнению с предыдущим (окно
+    /// перерисовали), экран сначала полностью очищается — иначе от старого,
+    /// более широкого кадра остаются «хвосты» символов.
     pub fn draw(&mut self, buf: &ScreenBuffer) -> std::io::Result<()> {
+        let size = (buf.width, buf.height);
         let mut out = stdout();
+        if self.last_size != Some(size) {
+            // Смена геометрии: затираем экран целиком, чтобы не осталось
+            // символов от прежнего кадра.
+            out.write_all(b"\x1b[2J")?;
+            self.last_size = Some(size);
+        }
         out.write_all(buffer_to_ansi(buf).as_bytes())?;
         out.flush()
     }
@@ -312,10 +343,24 @@ impl Drop for Terminal {
     }
 }
 
+/// Размер терминала в символах: `(cols, rows)`.
+///
+/// Возвращает `None`, если размер неизвестен — например, когда stdout не
+/// является TTY (запуск из пайпа или тесты). Вызывающий код должен подставить
+/// свой запасной размер.
+pub fn terminal_size() -> Option<(usize, usize)> {
+    crossterm_size()
+        .ok()
+        .map(|(cols, rows)| (cols as usize, rows as usize))
+        .filter(|(cols, rows)| *cols > 0 && *rows > 0)
+}
+
 /// Блокирующе читает нажатие клавиши и декодирует его в [`Input`].
 ///
-/// Цикл повторяется, пока не будет получено значимое действие: игнорируются
-/// события изменения размера окна и клавиши, не сопоставленные с действием.
+/// Цикл повторяется, пока не будет получено значимое действие. Изменение
+/// размера окна возвращается как [`Input::Resize`], чтобы игровой цикл
+/// перерисовал кадр под новую геометрию; клавиши, не сопоставленные с
+/// действием, игнорируются.
 pub fn read_key() -> Input {
     loop {
         match event::read() {
@@ -324,7 +369,8 @@ pub fn read_key() -> Input {
                     return input;
                 }
             }
-            Ok(Event::Resize(_, _)) => {} // игнорируем resize
+            // Изменение размера окна — сигнал перерисовать кадр.
+            Ok(Event::Resize(_, _)) => return Input::Resize,
             Err(_) => return Input::Quit, // ошибка ввода = выход
             _ => {}
         }

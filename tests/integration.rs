@@ -118,3 +118,107 @@ fn script_demo_parses_packs_and_runs_lua() {
         game.step(Input::Wait);
     }
 }
+
+#[test]
+fn inventory_demo_collects_into_slots() {
+    // Сквозной прогон примера инвентаря: обходим все 12 предметов и проверяем,
+    // что они стекнулись в 10 слотов и победа достигнута.
+    let path = format!("{}/examples/inventory_demo.rgl", env!("CARGO_MANIFEST_DIR"));
+    let src = std::fs::read_to_string(&path).expect("read inventory demo");
+    let def = parser::parse(&src).expect("parse inventory demo");
+    assert_eq!(def.name, "Inventory Demo");
+
+    let mut game = Game::new(def);
+    assert!(game.inventory().is_empty());
+
+    // От (3,4): вверх до ряда y=2, вправо до x=20 (собираем верхний ряд),
+    // вниз до ряда y=6, влево до x=5 (собираем нижний ряд).
+    let mut moves: Vec<Input> = Vec::new();
+    moves.extend(std::iter::repeat(Input::Up).take(2));     // (3,4) -> (3,2)
+    moves.extend(std::iter::repeat(Input::Right).take(17)); // (3,2) -> (20,2)
+    moves.extend(std::iter::repeat(Input::Down).take(4));   // (20,2) -> (20,6)
+    moves.extend(std::iter::repeat(Input::Left).take(15));  // (20,6) -> (5,6)
+    for dir in moves {
+        if game.over {
+            break;
+        }
+        game.step(dir);
+    }
+
+    assert!(game.over && game.won, "all items collected -> victory");
+    // 12 предметов на карте, но 10 уникальных имён -> ровно 10 слотов.
+    assert_eq!(game.inventory().len(), 10, "10 уникальных имён = 10 слотов");
+    assert!(game.inventory().is_full());
+    // Дубликаты стекнулись в один слот каждый.
+    assert_eq!(game.inventory().count_of("Gold"), 2, "Gold x2 stacked");
+    assert_eq!(game.inventory().count_of("Potion"), 2, "Potion x2 stacked");
+    assert_eq!(game.inventory().count_of("Torch"), 1);
+}
+#[test]
+fn hollow_depths_parses_packs_and_runs_lua_without_errors() {
+    // Большая игра-пример: 96x44, пять зон, 50 сущностей и Lua-логика.
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let path = base.join("hollow_depths.rgl");
+    let src = std::fs::read_to_string(&path).expect("read hollow_depths.rgl");
+
+    let def = parser::parse_with_base(&src, Some(base.as_path())).expect("parse hollow_depths");
+    assert_eq!(def.name, "Hollow Depths");
+    assert_eq!((def.width, def.height), (96, 44));
+    assert!(def.script.is_some(), "Lua-скрипт должен подключиться");
+
+    // Бинарный round-trip без потерь.
+    let bytes = rl_engine::pack::pack(&def);
+    let back = rl_engine::pack::unpack(&bytes).expect("unpack");
+    assert_eq!(back.entities.len(), def.entities.len());
+    assert_eq!(back.map.tiles, def.map.tiles);
+    assert_eq!(back.script, def.script);
+
+    // Старт партии: обработчик on_start должен отработать и поприветствовать.
+    let mut game = Game::new(def);
+    assert!(
+        game.log.iter().any(|m| m.contains("Полые Глубины принимают вас")),
+        "on_start не сработал: {:?}",
+        game.log
+    );
+
+    // Справка (h) и огненный шар (f) — обработчики on_key не должны падать.
+    game.on_key(Input::Char('h'));
+    game.on_key(Input::Char('f'));
+    assert!(
+        game.log.iter().any(|m| m.contains("Справка")),
+        "on_key(h) не показал справку"
+    );
+
+    // Детерминированный случайный бой: блуждаем по подземелью и жмём
+    // клавиши скрипта, пока партия не закончится (или не пройдёт 1500 ходов).
+    let dirs = [Input::Up, Input::Down, Input::Left, Input::Right, Input::Wait];
+    let mut seed: u32 = 0xC0FFEE;
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed
+    };
+    for _ in 0..1500 {
+        if game.over {
+            break;
+        }
+        let r = next() % 20;
+        let input = match r {
+            0 => Input::Char('f'),
+            1 => Input::Char('h'),
+            _ => dirs[(next() as usize) % dirs.len()],
+        };
+        if matches!(input, Input::Char('f') | Input::Char('h')) {
+            game.on_key(input);
+        } else {
+            game.step(input);
+        }
+    }
+
+    // Ни одно событие Lua не должно завершиться ошибкой.
+    let errors: Vec<&String> = game
+        .log
+        .iter()
+        .filter(|m| m.contains("Ошибка скрипта") || m.contains("Скрипт не загружен"))
+        .collect();
+    assert!(errors.is_empty(), "ошибки Lua-скрипта: {:?}", errors);
+}

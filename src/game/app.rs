@@ -135,7 +135,26 @@ fn dialog_feedback(before: usize, after: usize, result: &DialogResult) {
 /// `original` — чистое описание игры для перезапуска партии: [`Game`] при
 /// игре мутирует свою копию (`def`), поэтому «Начать заново» строит новый
 /// [`Game::new`] из исходного описания.
+///
+/// Размер экрана считается запасным ([`menu_screen_size`]); для отрисовки в
+/// реальном терминале используйте [`advance_with_size`](advance_with_size).
+#[cfg(test)]
 pub(super) fn advance(game: &mut Game, original: &GameDef, screen: &mut Screen, input: Input) -> Flow {
+    advance_with_size(game, original, screen, input, None)
+}
+
+/// Тот же [`advance`], но с известным размером терминала `(cols, rows)`.
+///
+/// Размер влияет на высоту диалога справки (сколько строк текста видно и
+/// значит, на предел прокрутки). `None` — размер неизвестен, берётся запасной.
+pub(super) fn advance_with_size(
+    game: &mut Game,
+    original: &GameDef,
+    screen: &mut Screen,
+    input: Input,
+    term: Option<(usize, usize)>,
+) -> Flow {
+    let screen_h = menu_screen_size_with(term, &game.def).1;
     match screen {
         // --- Главное меню ---
         Screen::MainMenu(menu) => {
@@ -165,13 +184,14 @@ pub(super) fn advance(game: &mut Game, original: &GameDef, screen: &mut Screen, 
         Screen::Help { back, dialog } => {
             // ↑↓ — прокрутка текста справки: кнопка здесь одна, поэтому
             // вертикальные клавиши отданы прокрутке, а не выбору кнопки.
+            let view_rows = help_view_rows(dialog, screen_h);
             match input {
                 Input::Up => {
-                    dialog.scroll_by(-1, help_view_rows(game));
+                    dialog.scroll_by(-1, view_rows);
                     return Flow::Continue;
                 }
                 Input::Down => {
-                    dialog.scroll_by(1, help_view_rows(game));
+                    dialog.scroll_by(1, view_rows);
                     return Flow::Continue;
                 }
                 _ => {}
@@ -267,24 +287,38 @@ pub(super) fn advance(game: &mut Game, original: &GameDef, screen: &mut Screen, 
     Flow::Continue
 }
 
-/// Размер «полноэкранного» буфера для меню и справки.
+/// Запасной размер «полноэкранного» буфера для меню и справки.
+///
+/// Используется, когда размер терминала неизвестен (headless-сборка кадра).
 fn menu_screen_size(def: &GameDef) -> (usize, usize) {
     let w = def.width.max(MIN_SCREEN_W);
     let h = (def.height + HUD_H).max(22);
     (w, h)
 }
 
-/// Сколько строк текста видно в диалоге справки на текущем экране.
+/// Размер «полноэкранного» буфера для меню и справки под терминал.
 ///
-/// Соответствует раскладке [`Dialog::render`](ui::Dialog::render): высота
-/// окна минус рамка и строка кнопок.
-fn help_view_rows(game: &Game) -> usize {
-    menu_screen_size(&game.def).1.saturating_sub(3)
+/// Если размер терминала известен — меню занимает весь экран, иначе берётся
+/// запасной ([`menu_screen_size`]).
+fn menu_screen_size_with(term: Option<(usize, usize)>, def: &GameDef) -> (usize, usize) {
+    match term {
+        Some((w, h)) if w >= 2 && h >= 2 => (w, h),
+        _ => menu_screen_size(def),
+    }
+}
+
+/// Сколько строк текста видно в диалоге справки при экране высотой `area_h`.
+///
+/// Соответствует раскладке [`Dialog::render`](ui::Dialog::render): окно
+/// ужимается до высоты экрана, из неё вычитаются рамка и строка кнопок.
+fn help_view_rows(dialog: &Dialog, area_h: usize) -> usize {
+    let (_, want_h) = dialog.desired_size();
+    want_h.min(area_h).saturating_sub(3)
 }
 
 /// Рисует титульный экран с главным меню.
-fn build_menu_screen(game: &Game, menu: &Menu) -> ScreenBuffer {
-    let (w, h) = menu_screen_size(&game.def);
+fn build_menu_screen(game: &Game, menu: &Menu, term: Option<(usize, usize)>) -> ScreenBuffer {
+    let (w, h) = menu_screen_size_with(term, &game.def);
     let th = &game.def.theme;
     let mut buf = ScreenBuffer::new(w, h);
     let full = Rect::new(0, 0, w, h);
@@ -330,8 +364,8 @@ fn build_menu_screen(game: &Game, menu: &Menu) -> ScreenBuffer {
 }
 
 /// Рисует модальный диалог по центру ночного экрана (справка и т.п.).
-fn build_modal_screen(game: &Game, dialog: &Dialog) -> ScreenBuffer {
-    let (w, h) = menu_screen_size(&game.def);
+fn build_modal_screen(game: &Game, dialog: &Dialog, term: Option<(usize, usize)>) -> ScreenBuffer {
+    let (w, h) = menu_screen_size_with(term, &game.def);
     let th = &game.def.theme;
     let mut buf = ScreenBuffer::new(w, h);
     ui::clear_rect(&mut buf, Rect::new(0, 0, w, h), Some(th.night));
@@ -348,8 +382,9 @@ fn build_modal_screen(game: &Game, dialog: &Dialog) -> ScreenBuffer {
 }
 
 /// Рисует партию и накладывает поверх неё меню (пауза).
-fn build_game_with_menu(game: &Game, menu: &Menu) -> ScreenBuffer {
-    let mut buf = game.build_screen();
+fn build_game_with_menu(game: &Game, menu: &Menu, term: Option<(usize, usize)>) -> ScreenBuffer {
+    let (tw, th) = term.unwrap_or_else(|| game.fallback_screen_size());
+    let mut buf = game.build_screen_with(tw, th);
     let area = Rect::new(0, 0, buf.width, buf.height);
     let th = &game.def.theme;
     let mut menu = menu.clone();
@@ -364,8 +399,9 @@ fn build_game_with_menu(game: &Game, menu: &Menu) -> ScreenBuffer {
 }
 
 /// Рисует партию и накладывает поверх неё диалог (победа/поражение).
-fn build_game_with_dialog(game: &Game, dialog: &Dialog) -> ScreenBuffer {
-    let mut buf = game.build_screen();
+fn build_game_with_dialog(game: &Game, dialog: &Dialog, term: Option<(usize, usize)>) -> ScreenBuffer {
+    let (tw, th) = term.unwrap_or_else(|| game.fallback_screen_size());
+    let mut buf = game.build_screen_with(tw, th);
     let area = Rect::new(0, 0, buf.width, buf.height);
     let th = &game.def.theme;
     let mut dialog = dialog.clone();
@@ -380,13 +416,33 @@ fn build_game_with_dialog(game: &Game, dialog: &Dialog) -> ScreenBuffer {
 }
 
 /// Собирает буфер экрана для текущего состояния приложения.
+///
+/// Размер экрана берётся запасным; для реального терминала используйте
+/// [`build_app_screen_with`](build_app_screen_with).
+#[cfg(test)]
 pub(super) fn build_app_screen(game: &Game, screen: &Screen) -> ScreenBuffer {
+    build_app_screen_with(game, screen, None)
+}
+
+/// Собирает буфер экрана ровно под размер терминала `term` (`None` — запасной).
+///
+/// Все экраны приложения — меню, справка, партия, пауза и финальный диалог —
+/// растягиваются на весь терминал: рамка идёт по краю экрана, HUD прижат к
+/// низу, а виджеты центрируются в свободной области.
+pub(super) fn build_app_screen_with(
+    game: &Game,
+    screen: &Screen,
+    term: Option<(usize, usize)>,
+) -> ScreenBuffer {
     match screen {
-        Screen::MainMenu(menu) => build_menu_screen(game, menu),
-        Screen::Help { dialog, .. } => build_modal_screen(game, dialog),
-        Screen::Playing => game.build_screen(),
-        Screen::Paused(menu) => build_game_with_menu(game, menu),
-        Screen::GameOver(dialog) => build_game_with_dialog(game, dialog),
+        Screen::MainMenu(menu) => build_menu_screen(game, menu, term),
+        Screen::Help { dialog, .. } => build_modal_screen(game, dialog, term),
+        Screen::Playing => match term {
+            Some((w, h)) => game.build_screen_with(w, h),
+            None => game.build_screen(),
+        },
+        Screen::Paused(menu) => build_game_with_menu(game, menu, term),
+        Screen::GameOver(dialog) => build_game_with_dialog(game, dialog, term),
     }
 }
 
@@ -407,10 +463,13 @@ pub fn run(def: GameDef) -> std::io::Result<()> {
     let mut term = Terminal::new();
     term.enter()?;
     loop {
-        let buf = build_app_screen(&game, &screen);
+        // Размер запрашивается каждый кадр: интерфейс растягивается под окно,
+        // а после изменения размера окна кадр перерисовывается сразу.
+        let size = term.size();
+        let buf = build_app_screen_with(&game, &screen, size);
         let _ = term.draw(&buf);
         let input = term::read_key();
-        if advance(&mut game, &original, &mut screen, input) == Flow::Exit {
+        if advance_with_size(&mut game, &original, &mut screen, input, size) == Flow::Exit {
             break;
         }
     }

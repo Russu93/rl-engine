@@ -5,7 +5,7 @@
 
 Движок можно использовать не только через `rlc`, но и как обычную Rust-библиотеку:
 собрать `GameDef` в коде, прогнать партию headless или встроить в своё
-приложение. Эта страница описывает все публичные типы и функции.
+приложение. Здесь — публичные типы и функции рантайма.
 
 ---
 
@@ -13,20 +13,22 @@
 
 ```rust
 use rl_engine::{
-    run, run_from_pack, Game, GameDef,      // игровой цикл и описание
+    run, run_from_pack, Game, GameDef,       // игровой цикл и описание
     Color, Surface, TileDef,                 // тайлы, цвета, поверхности
     GameMap,                                 // сетка подземелья
     Ai, Entity,                              // сущности и поведение
+    Inventory, Item,                         // инвентарь игрока
     Input, ScreenBuffer,                     // ввод и буфер экрана
     draw_frame, Align, Dialog, DialogResult, // UI: рамки, диалоги
     FrameStyle, KeyHints, Label, Menu,       // UI: меню, лейблы
     MenuResult, ProgressBar, Rect, Size,     // UI: компоновка
-    Theme,                                   // UI: цветовые темы
+    Theme, Sfx, version,                     // UI: темы, звук, версия
 };
 ```
 
 Модули: `tile`, `map`, `entity`, `fov`, `term`, `ui`, `game`, `sound`,
-`script`, `pack`, `rlc`.
+`script`, `pack`, `inventory`, `rlc`, `launcher`. Устройство слоёв —
+в [Чердаках башни](architecture.md).
 
 ---
 
@@ -44,62 +46,30 @@ use rl_engine::{
 | `map` | `GameMap` | сетка подземелья |
 | `entities` | `Vec<Entity>` | игрок, монстры, предметы |
 | `player_id` | `u32` | id сущности-игрока |
-| `victory` | `Victory` | условие победы |
+| `victory` | `Victory` | условие победы: `CollectAllItems` или `KillAllHostiles` |
 | `intro` | `Vec<String>` | стартовые строки журнала |
-| `script` | `Option<String>` | исходник Lua-скрипта игровой логики (директива `script`) |
-| `theme` | `ui::Theme` | цветовая тема интерфейса (директива `theme`) |
-
-### `Victory`
-
-| Вариант | Победа когда |
-|---|---|
-| `CollectAllItems` | все `item` подобраны |
-| `KillAllHostiles` | все `hostile` мертвы |
+| `script` | `Option<String>` | исходник Lua-скрипта (директива `script`) |
+| `theme` | `ui::Theme` | цветовая тема интерфейса (`Theme` — в [Мастерской](ui-toolkit.md#-цветовые-темы-uitheme)) |
 
 ---
 
-## 🧱 `TileDef` — тип клетки
+## 🧱 `TileDef`, `Surface`, `Color`
 
-| Поле | Тип | Смысл |
-|---|---|---|
-| `symbol` | `char` | рисуемый символ |
-| `color` | `Color` | цвет символа |
-| `walkable` | `bool` | можно ли ходить (`false` — стена) |
-| `transparent` | `bool` | проходит ли обзор (`false` — непрозрачно) |
-| `surface` | `Surface` | поверхность клетки (звук шага) |
-| `name` | `String` | имя тайла |
+`TileDef` — тип клетки: `symbol: char`, `color: Color`, `walkable: bool`,
+`transparent: bool`, `surface: Surface`, `name: String`. Собирается через
+`TileDef::new(symbol, color, name)` и билдеры `.walkable(false)`,
+`.transparent(false)`, `.surface(Surface::Soft)`.
 
-```rust
-use rl_engine::{Color, Surface, TileDef};
-
-let floor = TileDef::new('.', Color::new(150, 150, 150), "floor");
-let wall = TileDef::new('#', Color::new(105, 105, 105), "wall")
-    .walkable(false)
-    .transparent(false);
-let moss = TileDef::new(',', Color::new(95, 215, 95), "moss")
-    .surface(Surface::Soft); // приглушённый звук шага
-```
-
-### `Surface` — поверхность клетки
-
-| Вариант | `.rgl`-флаг | Звук шага |
+| `Surface` | `.rgl`-флаг | Звук шага |
 |---|---|---|
 | `Stone` (по умолчанию) | `stone` | `Sfx::Step` |
 | `Soft` | `soft` | `Sfx::StepSoft` |
 | `Wet` | `wet` | `Sfx::StepWet` |
 
-Методы: `Surface::name()` — читаемое имя, `Surface::by_name()` — разбор
-имени из `.rgl`/pack.
-
-### `Color`
-
-`Color { r: u8, g: u8, b: u8 }`, методы `new(r, g, b)` и `dim(factor)`
-(затемнение — используется для исследованных, но не видимых клеток).
-
-Именованные цвета из `.rgl` разбираются функцией `tile::color_by_name`:
-`black`, `white`, `red`, `green`, `blue`, `yellow`, `cyan`, `magenta`,
-`gold`, `orange`, `brown`, `gray`/`grey`, `dark_gray`/`darkgrey`,
-`light_gray`/`lightgrey`.
+`Color { r, g, b }` — `Color::new(r, g, b)` и `Color::dim(factor)` (затемнение
+исследованных клеток). Имена цветов разбирает `tile::color_by_name`
+(`black`, `white`, `red`, `green`, `blue`, `yellow`, `cyan`, `magenta`,
+`gold`, `orange`, `brown`, `gray`/`grey`, `dark_gray`, `light_gray`).
 
 ---
 
@@ -114,12 +84,11 @@ let moss = TileDef::new(',', Color::new(95, 215, 95), "moss")
 | `in_bounds(x, y)` | внутри ли клетка границ |
 | `tile_at(x, y)` | id тайла в клетке (вне границ — 0) |
 | `set(x, y, id)` | поставить тайл |
-| `walkable(tiles, x, y)` | проходима ли клетка |
-| `transparent(tiles, x, y)` | прозрачна ли клетка для обзора |
+| `walkable(tiles, x, y)` / `transparent(tiles, x, y)` | проходимость и прозрачность |
 
 ---
 
-## 👤 `Entity` — сущность на карте
+## 👤 `Entity` и `Ai`
 
 | Поле | Тип | Смысл |
 |---|---|---|
@@ -129,21 +98,51 @@ let moss = TileDef::new(',', Color::new(95, 215, 95), "moss")
 | `hp`, `max_hp` | `i32` | здоровье и максимум |
 | `attack`, `defense` | `i32` | сила атаки и защита |
 | `name` | `String` | имя в журнале |
-| `is_player` | `bool` | игровой персонаж |
-| `is_item` | `bool` | подбираемый предмет |
-| `ai` | `Ai` | поведение: `Static` или `Hostile` |
+| `is_player`, `is_item` | `bool` | роли сущности |
+| `ai` | `Ai` | `Static` (предметы, декор) или `Hostile` (враг) |
 
-Методы:
+Методы: `alive()` — `hp > 0`; `damage_from(attacker_attack)` — урон с учётом
+защиты, **минимум 1**. `Ai::Hostile` идёт к игроку по полю расстояний
+(в обход стен) и атакует на расстоянии 1.
 
-* `alive()` — `hp > 0`;
-* `damage_from(attacker_attack)` — урон с учётом защиты, **минимум 1**.
+---
 
-### `Ai`
+## 🎒 Инвентарь
 
-| Вариант | Поведение |
+Рантайм-состояние партии (`src/inventory.rs`): в `.rlpack` не сериализуется,
+при новой партии создаётся заново.
+
+```rust
+pub const DEFAULT_SLOTS: usize = 10;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item { pub name: String, pub tile: u16, pub count: u32 }
+
+#[derive(Clone, Debug)]
+pub struct Inventory { /* ... */ }
+```
+
+| Метод `Inventory` | Смысл |
 |---|---|
-| `Static` | никогда не действует сам (предметы, декорации) |
-| `Hostile` | идёт к игроку в обход стен; вблизи (расстояние 1) атакует |
+| `new(capacity)` | пустой инвентарь на `capacity` слотов |
+| `capacity()` / `len()` / `is_empty()` / `is_full()` | размер и заполненность |
+| `items() -> &[Item]` | список стеков (имя, тайл, количество) |
+| `count_of(name)` / `has(name)` | сколько предметов с таким именем |
+| `add(name, tile, count) -> u32` | положить предметы: **0**, если нужен новый слот и инвентарь полон |
+| `remove(name, count) -> u32` | забрать предметы; опустевший стек удаляется |
+
+Как это работает в партии:
+
+* подбор (`is_item`) наступанием кладёт предмет в инвентарь; одинаковые
+  **имена** складываются в один стек (`Gold` ×2 — один слот);
+* при полном инвентаре предмет остаётся на карте, в журнале —
+  «Инвентарь полон: «…» не подобрать.», событие `on_pickup` не срабатывает;
+* при успехе — «Подобрано: «…» (в инвентаре: N).», звук `Pickup`, `on_pickup`;
+* `Game::inventory()` даёт `&Inventory` только для чтения.
+
+> ⚠️ Экран инвентаря, использование предметов и доступ к инвентарю из Lua
+> пока не реализованы — это следующие пункты волны 2. Сейчас подобранное
+> видно по журналу и через `Game::inventory()`.
 
 ---
 
@@ -153,18 +152,20 @@ let moss = TileDef::new(',', Color::new(95, 215, 95), "moss")
 |---|---|
 | `Game::new(def)` | создать состояние из описания |
 | `game.def` | статическое описание (мутируется во время игры) |
-| `game.visible` | `HashSet<(i32, i32)>` — клетки, видимые сейчас |
-| `game.explored` | уже исследованные клетки (помнятся приглушёнными) |
+| `game.visible` / `game.explored` | видимые и исследованные клетки |
 | `game.log` | журнал событий (`Vec<String>`) |
 | `game.turn` | номер текущего хода |
 | `game.over` / `game.won` | игра завершена / победой |
 | `game.player()` | ссылка на сущность игрока |
+| `game.inventory()` | инвентарь игрока (`&Inventory`) |
 | `game.step(input)` | один полный ход (игрок → монстры → обзор → итог) |
 | `game.on_key(input)` | хук ввода: породить событие скрипта `on_key` |
-| `game.drain_sfx()` | забрать и очистить очередь звуковых событий шага |
-| `game.say(msg)` | добавить сообщение в журнал (для экранного слоя) |
-| `game.build_screen()` | собрать `ScreenBuffer` без ввода-вывода |
-| `game.render(term)` | нарисовать кадр в `Terminal` |
+| `game.drain_sfx()` | забрать и очистить очередь звуков шага |
+| `game.say(msg)` | добавить сообщение в журнал |
+| `game.build_screen()` | `ScreenBuffer` запасного размера (headless) |
+| `game.build_screen_with(w, h)` | `ScreenBuffer` ровно `w×h` под окно терминала |
+| `game.fallback_screen_size()` | запасной размер: `max(64, ширина карты) × (высота карты + 7)` |
+| `game.render(term)` | нарисовать кадр в `Terminal` (берёт его размер) |
 
 ### Порядок `step`
 
@@ -175,6 +176,9 @@ let moss = TileDef::new(',', Color::new(95, 215, 95), "moss")
 3. Пересчёт обзора от новой позиции игрока.
 4. Проверка победы/поражения — событие `on_end`.
 5. `turn += 1`, затем событие `on_turn` (если игра продолжается).
+
+`Confirm`, `Back`, `Char(_)` и `Resize` ход **не тратят**: `step` их
+игнорирует, а `on_key` дёргается отдельно через `Game::on_key`.
 
 ---
 
@@ -188,18 +192,27 @@ let moss = TileDef::new(',', Color::new(95, 215, 95), "moss")
 | `Confirm` | `Enter` или пробел |
 | `Back` | `Esc` или `Backspace` |
 | `Char(c)` | любой другой печатный символ |
+| `Resize` | терминал изменил размер (`crossterm::Event::Resize`) |
 
 ---
 
-## 🖥 `term` — рендер и ввод
+## 🖥 `term` — рендер, ввод и размер окна
 
 | Тип / функция | Назначение |
 |---|---|
 | `Cell` | клетка: `ch`, `fg`, `bg`, `bold` |
 | `ScreenBuffer` | двойной буфер: `new`, `clear`, `set`, `set_styled`, `print`, `print_styled`, `fill`, `blit`, `cell` |
 | `buffer_to_ansi(buf)` | сериализация буфера в ANSI truecolor-строку |
-| `Terminal` | raw-режим и альтернативный экран: `enter`, `draw`, `leave` |
-| `read_key()` | блокирующее чтение клавиши → `Input` |
+| `Terminal` | raw-режим и альтернативный экран: `enter`, `draw`, `leave`, `size()` |
+| `terminal_size()` | текущий размер терминала `Option<(cols, rows)>` |
+| `read_key()` | блокирующее чтение: клавиша → `Input`, изменение размера → `Input::Resize` |
+
+`Terminal::draw` при смене размера окна очищает экран (`ESC[2J`), а
+экранное приложение пересобирает кадр под новый размер: HUD остаётся внизу,
+полосы тянутся за шириной, камера следует за героем, меню и справка
+занимают доступную область. `Game::build_screen()` и `buffer_to_ansi` работают
+**без терминала** — это основа headless-тестов рендера; для проверки
+адаптивности используйте `Game::build_screen_with(w, h)`.
 
 ---
 
@@ -210,50 +223,30 @@ let moss = TileDef::new(',', Color::new(95, 215, 95), "moss")
 
 | Тип / функция | Назначение |
 |---|---|
-| `Sfx` | пресеты: `Step`, `StepSoft`, `StepWet`, `Pickup`, `Attack`, `Hurt`, `Kill`, `Victory`, `Defeat`, `Wait`, `Spell`, `MenuMove`, `MenuSelect` |
+| `Sfx` | `Step`, `StepSoft`, `StepWet`, `Pickup`, `Attack`, `Hurt`, `Kill`, `Victory`, `Defeat`, `Wait`, `Spell`, `MenuMove`, `MenuSelect` |
 | `sound::play(sfx)` | неблокирующе поставить звук в очередь (в тестах — no-op) |
 | `sound::enabled()` / `set_enabled(on)` / `toggle()` | глобальный выключатель звука |
-| `sound::volume()` / `set_volume(v)` | громкость эффектов (0.0–1.0; `set_volume` возвращает применённую) |
-| `sound::music_volume()` / `set_music_volume(v)` | громкость музыкального слоя (отдельная от эффектов) |
-| `sound::render_wav(notes, volume)` | синтез WAV из нот `[(частота_Гц, длительность_мс)]` |
-| `sound::preset(sfx)` | ноты пресета |
+| `sound::volume()` / `set_volume(v)` | громкость эффектов (0.0–1.0) |
+| `sound::music_volume()` / `set_music_volume(v)` | громкость музыкального слоя |
+| `sound::render_wav(notes, volume)` / `preset(sfx)` | синтез WAV и ноты пресета |
 
-Звук отключается переменной окружения `RL_SFX=off` (или `0`, `false`,
-`mute`, `no`) — читается один раз при первом вызове. В игре клавиша `M`
-переключает звук на лету, `-`/`+` — громкость эффектов.
-
-```rust
-use rl_engine::sound;
-
-sound::set_enabled(true);
-sound::set_volume(0.6);
-sound::play(sound::Sfx::Victory); // не блокирует игровой цикл
-```
-
-`Game::build_screen()` + `buffer_to_ansi` работают **без терминала** —
-это основа headless-тестов рендера.
+Звук отключается `RL_SFX=off` (или `0`, `false`, `mute`, `no`). В партии `M`
+переключает звук, `-`/`+` — громкость эффектов.
 
 ---
 
 ## 🔮 `script` — Lua-скрипты игровой логики
 
-Игровая логика может жить в отдельном Lua-файле, подключённом к `.rgl`
-директивой `script "file.lua"`. Скрипт исполняется во встроенной VM Lua 5.4
-(крейт `mlua`); полный гид по событиям и API — в
-[🔮 Книге заклинаний](scripting.md).
+```rust
+script::Script::new(source, map, tiles) -> Result<Script, String>
+script.fire(event, snap, args)          // вызвать обработчик события
+script.take_commands() -> Vec<Command>  // забрать очередь команд
+```
 
-| Тип / функция | Назначение |
-|---|---|
-| `script::Script::new(source, map, tiles)` | скомпилировать и выполнить скрипт |
-| `script::Script::fire(event, snap, args)` | породить событие (вызвать обработчик) |
-| `script::Script::take_commands()` | забрать очередь команд от скрипта |
-| `script::Command` | команда: `Say`, `Sfx`, `Spawn`, `Despawn`, `SetHp`, `SetAttack`, `SetDefense` |
-| `script::EventArgs` | аргументы события: `None`, `Move`, `EnterTile`, `Key`, `Pickup`, `Attack`, `Kill`, `Despawn`, `Hurt`, `End` |
-| `script::WorldSnapshot` | снимок состояния для сборки таблицы `world` |
-| `script::sfx_from_name(name)` | имя звука из скрипта → `Sfx` (`None` — неизвестное) |
-
-`Game` сам дёргает `fire_script` в нужный момент партии; вручную это нужно
-только при собственной интеграции.
+Типы `Command`, `EventArgs`, `WorldSnapshot`, функция `sfx_from_name` —
+в модуле `script`. Список событий (12), таблица `world`, API действий и
+песочница описаны в [🔮 Книге заклинаний](scripting.md); `Game` сам вызывает
+`fire_script` в нужный момент партии.
 
 ---
 
@@ -264,39 +257,16 @@ sound::play(sound::Sfx::Victory); // не блокирует игровой ци
 | `pack::pack(&def) -> Vec<u8>` | сериализовать `GameDef` в байты |
 | `pack::unpack(&bytes) -> Result<GameDef, String>` | десериализовать обратно |
 
-Формат (все целые — little-endian):
-
-```text
-magic   "RLPK"            4 байта
-version u16               версия формата (сейчас 3)
-name    u16 длина + utf8  название игры
-width   u16, height u16   размер карты
-vision  i16               радиус обзора
-victory u8                0 = collect, 1 = kill
-tiles   u16 количество, затем по каждому:
-           symbol u32, r u8, g u8, b u8, flags u8, name u16+utf8
-map     height*width значений u16 (id тайлов, row-major)
-entities u16 количество, затем по каждой:
-           tile u16, x i16, y i16, hp i32, max_hp i32,
-           attack i16, defense i16, flags u8, name u16+utf8
-player  u16               id сущности-игрока
-intro   u16 количество, затем строки u16+utf8
-script  u8 присутствие (0/1); при 1: u32 длина + utf8 исходника Lua (v2)
-theme   u16 длина + utf8 имя цветовой темы (v3)
-```
-
-Флаги тайла: бит 0 = `walkable`, бит 1 = `transparent`, биты 2–3 =
-поверхность (`Surface`, v3). Читатель принимает версии 1–3: старые пакеты
-открываются как раньше (`GameDef.script = None`, тема `night`).
+Текущий формат — версия 3 (скрипт, тема, поверхности тайлов). Подробная
+раскладка полей и правила совместимости версий — в
+[Чердаках башни](architecture.md#-формат-rlpack).
 
 ---
 
 ## 👁 `fov` — обзор
 
 ```rust
-use rl_engine::fov;
-
-let visible = fov::compute_visible(&map, &tiles, cx, cy, radius);
+let visible = rl_engine::fov::compute_visible(&map, &tiles, cx, cy, radius);
 ```
 
 Клетка видна, если лежит в круге радиуса и прямая от наблюдателя к ней
@@ -307,16 +277,13 @@ let visible = fov::compute_visible(&map, &tiles, cx, cy, radius);
 ## 🚪 Запуск игры
 
 ```rust
-// Из готового описания (полный экран: меню → партия → пауза → финал)
 rl_engine::run(def: GameDef) -> std::io::Result<()>;
-
-// Из байтов .rlpack (именно это вызывает скомпилированная игра)
 rl_engine::run_from_pack(bytes: &[u8]) -> Result<(), String>;
 ```
 
-`run` поднимает **экранное приложение**: главное меню → партия → пауза
-(`Esc`) → справка → диалог победы/поражения. Все экраны рисуются виджетами
-модуля [`ui`](ui-toolkit.md).
+`run` поднимает экранное приложение: главное меню → партия → пауза (`Esc`)
+→ справка → диалог победы/поражения. `run_from_pack` — то, что вызывает
+скомпилированная `rlc build` игра.
 
 ---
 
@@ -325,36 +292,25 @@ rl_engine::run_from_pack(bytes: &[u8]) -> Result<(), String>;
 `Game` не зависит от терминала — партию можно прогнать в тестах:
 
 ```rust
-use rl_engine::{Game, GameDef};
+use rl_engine::{game, Game, GameDef};
 use rl_engine::term::Input;
 
 let def: GameDef = /* ... */;
 let mut game = Game::new(def);
-
 while !game.over {
-    let input = Input::Right; // например, решение ИИ или из теста
-    game.step(input);         // ход игрока + монстры + обзор + итог
-    // game.log — журнал, game.turn — номер хода, game.won — победа
+    game.step(Input::Right);
 }
-
-// Рендер тоже можно проверить без терминала:
-let buf = game.build_screen();
+let buf = game.build_screen_with(80, 24); // кадр под любой размер окна
 let ansi = rl_engine::term::buffer_to_ansi(&buf);
-assert!(ansi.contains("\x1b[38;2;"));
+assert_eq!((buf.width, buf.height), (80, 24));
 ```
 
-Готовая песочница — `game::simulate`: прогоняет партию с ботом и возвращает
-итог (для интеграционных тестов и балансировки):
+Готовая песочница — `game::simulate(&def, bot, max_turns)`:
 
 ```rust
-use rl_engine::{game, GameDef};
-use rl_engine::term::Input;
-
-let def: GameDef = /* ... */;
 let report = game::simulate(&def, |_g| Input::Right, 200);
 // report.turns — сыграно ходов, report.over / report.won — исход,
 // report.log — последние записи журнала
-assert!(report.turns <= 200);
 ```
 
 ---
@@ -362,5 +318,5 @@ assert!(report.turns <= 200);
 ## ➡️ Куда дальше
 
 * [🔮 Книга заклинаний](scripting.md) — Lua-скрипты: события и API мира.
-* [🛠 Мастерская интерфейсов](ui-toolkit.md) — все UI-виджеты с примерами.
-* [🏰 Чердаки башни](architecture.md) — как это всё устроено внутри.
+* [🛠 Мастерская интерфейсов](ui-toolkit.md) — UI-виджеты с примерами.
+* [🏰 Чердаки башни](architecture.md) — как всё устроено внутри.

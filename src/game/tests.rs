@@ -1,6 +1,6 @@
 //! Тесты игрового состояния, скриптовых событий и тем.
 
-use super::app::{advance, build_app_screen, main_menu, Flow, Screen};
+use super::app::{advance, advance_with_size, build_app_screen, build_app_screen_with, main_menu, Flow, Screen};
 use super::*;
 use crate::entity::{Ai, Entity};
 use crate::map::GameMap;
@@ -51,6 +51,55 @@ use std::collections::HashSet;
         }
     }
 
+    /// Строит карту-коридор с рядом предметов для тестов инвентаря.
+    ///
+    /// Герой в (1,1); предметы `item_names` расставлены в (2,1), (3,1), …
+    /// Врагов нет, победа — по сбору всех предметов.
+    fn corridor_items_def(item_names: &[&str]) -> GameDef {
+        let tiles = vec![
+            TileDef::new('.', Color::new(150, 150, 150), "floor"),
+            TileDef::new('#', Color::new(100, 100, 100), "wall").walkable(false).transparent(false),
+            TileDef::new('@', Color::new(255, 255, 100), "hero"),
+            TileDef::new('x', Color::new(255, 200, 60), "item"),
+        ];
+        let width = item_names.len() + 3; // стены + герой + предметы
+        let mut rows = vec!["#".repeat(width)];
+        let mut mid = String::from("#");
+        mid.push_str(&".".repeat(item_names.len() + 1));
+        mid.push('#');
+        rows.push(mid);
+        rows.push("#".repeat(width));
+        let map = GameMap::from_rows(&rows, &tiles);
+        let mut entities = vec![
+            Entity { id: 1, tile: 2, x: 1, y: 1, hp: 10, max_hp: 10, attack: 3, defense: 1, name: "Hero".into(), is_player: true, is_item: false, ai: Ai::Static },
+        ];
+        for (i, name) in item_names.iter().enumerate() {
+            entities.push(Entity {
+                id: 100 + i as u32,
+                tile: 3,
+                x: 2 + i as i32,
+                y: 1,
+                hp: 1, max_hp: 1, attack: 0, defense: 0,
+                name: (*name).into(),
+                is_player: false, is_item: true, ai: Ai::Static,
+            });
+        }
+        GameDef {
+            name: "inv-test".into(),
+            width,
+            height: 3,
+            vision_radius: 4,
+            tiles,
+            map,
+            entities,
+            player_id: 1,
+            victory: Victory::CollectAllItems,
+            intro: vec![],
+            script: None,
+            theme: ui::Theme::default(),
+        }
+    }
+
     #[test]
     fn player_moves_and_picks_up() {
         let mut g = Game::new(demo_def());
@@ -60,6 +109,53 @@ use std::collections::HashSet;
         assert_eq!(g.remaining_items(), 0);
         // После подбора всех предметов игра должна завершиться победой.
         assert!(g.over && g.won, "should win after collecting gold");
+    }
+
+    #[test]
+    fn pickup_puts_item_in_inventory() {
+        // Подобранный предмет попадает в инвентарь (а не просто исчезает).
+        let mut g = Game::new(demo_def());
+        assert!(g.inventory().is_empty(), "стартовый инвентарь пуст");
+        g.step(Input::Right); // в (2,1)
+        g.step(Input::Right); // в (3,1), подбираем золото
+        assert_eq!(g.inventory().count_of("gold"), 1);
+        assert_eq!(g.inventory().len(), 1);
+        assert!(g.inventory().has("gold"));
+    }
+
+    #[test]
+    fn pickup_stacks_same_item_name() {
+        // Два предмета с одинаковым именем складываются в один стек.
+        let def = corridor_items_def(&["gold", "gold"]);
+        let mut g = Game::new(def);
+        g.step(Input::Right); // (2,1) — первое золото
+        g.step(Input::Right); // (3,1) — второе золото
+        assert_eq!(g.inventory().len(), 1, "одинаковые имена — один стек");
+        assert_eq!(g.inventory().count_of("gold"), 2);
+    }
+
+    #[test]
+    fn full_inventory_blocks_pickup() {
+        // 11 разных предметов при ёмкости инвентаря в 10 слотов: одиннадцатый
+        // не помещается и остаётся лежать на карте.
+        let names: Vec<String> = (0..11).map(|i| format!("item{}", i)).collect();
+        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let def = corridor_items_def(&refs);
+        let mut g = Game::new(def);
+        // Десять шагов подбирают первые десять предметов и заполняют инвентарь.
+        for _ in 0..10 {
+            g.step(Input::Right);
+        }
+        assert_eq!(g.inventory().len(), 10);
+        assert!(g.inventory().is_full());
+        // Одиннадцатый шаг: предмет на карте есть, но инвентарь полон.
+        g.step(Input::Right);
+        assert_eq!(g.remaining_items(), 1, "одиннадцатый предмет остался на карте");
+        assert_eq!(g.inventory().len(), 10);
+        assert!(
+            g.log.iter().any(|l| l.contains("Инвентарь полон")),
+            "нет сообщения о полном инвентаре"
+        );
     }
 
     #[test]
@@ -544,3 +640,138 @@ use std::collections::HashSet;
             positions
         );
     }
+
+// ============================================================================
+//  Адаптация интерфейса под размер терминала
+// ============================================================================
+
+/// Большая карта 40x30 с героем в центре — для проверки камеры.
+fn big_map_def() -> GameDef {
+    let tiles = vec![
+        TileDef::new('.', Color::new(150, 150, 150), "floor"),
+        TileDef::new('#', Color::new(100, 100, 100), "wall").walkable(false).transparent(false),
+        TileDef::new('@', Color::new(255, 255, 100), "hero"),
+    ];
+    let mut map = GameMap::new(40, 30, 0);
+    for x in 0..40 {
+        map.set(x, 0, 1);
+        map.set(x, 29, 1);
+    }
+    for y in 0..30 {
+        map.set(0, y, 1);
+        map.set(39, y, 1);
+    }
+    let entities = vec![
+        Entity { id: 1, tile: 2, x: 20, y: 15, hp: 10, max_hp: 10, attack: 3, defense: 1, name: "Hero".into(), is_player: true, is_item: false, ai: Ai::Static },
+    ];
+    GameDef {
+        name: "big".into(),
+        width: 40,
+        height: 30,
+        vision_radius: 6,
+        tiles,
+        map,
+        entities,
+        player_id: 1,
+        victory: Victory::KillAllHostiles,
+        intro: vec![],
+        script: None,
+        theme: ui::Theme::default(),
+    }
+}
+
+#[test]
+fn screen_buffer_matches_terminal_size() {
+    // Буфер всегда ровно размера терминала: ни одна строка не переносится
+    // и не «съезжает».
+    let g = Game::new(demo_def());
+    for (w, h) in [(80, 24), (200, 50), (40, 12), (20, 10)] {
+        let buf = g.build_screen_with(w, h);
+        assert_eq!((buf.width, buf.height), (w, h), "буфер != терминалу {}x{}", w, h);
+    }
+}
+
+#[test]
+fn hud_is_anchored_to_bottom_on_tall_terminal() {
+    // На высоком экране HUD прижат к низу, а карта остаётся сверху.
+    let g = Game::new(demo_def());
+    let buf = g.build_screen_with(70, 30);
+    let sep_y = 30 - 7; // HUD_H = 7: строка разделителя
+    let line: String = (0..70).map(|x| buf.cell(x, sep_y).ch).collect();
+    assert!(line.chars().all(|c| c == '─'), "нет разделителя HUD: {:?}", line);
+    // Карта осталась на прежнем месте — герой в (1,1).
+    assert_eq!(buf.cell(1, 1).ch, '@');
+}
+
+#[test]
+fn hud_bars_scale_with_terminal_width() {
+    // Полоса прогресса растёт с шириной экрана (с разумными пределами).
+    assert_eq!(super::screen::bar_width(120), 40, "широкий экран — максимум");
+    assert_eq!(super::screen::bar_width(64), 31, "половина свободной ширины");
+    assert_eq!(super::screen::bar_width(20), 9);
+    assert_eq!(super::screen::bar_width(8), 6, "узкий экран — минимум");
+}
+
+#[test]
+fn narrow_terminal_shows_map_and_hud() {
+    // На узком экране всё влезает ровно в терминал: карта, герой, HUD и цель.
+    let g = Game::new(demo_def());
+    let buf = g.build_screen_with(30, 12);
+    assert_eq!((buf.width, buf.height), (30, 12));
+    assert_eq!(buf.cell(1, 1).ch, '@');
+    let sep_y = 12 - 7;
+    let line: String = (0..30).map(|x| buf.cell(x, sep_y).ch).collect();
+    assert!(line.chars().all(|c| c == '─'));
+    assert!(buf_text(&buf).contains("Цель"));
+}
+
+#[test]
+fn camera_keeps_player_visible_on_small_terminal() {
+    // Карта 40x30 не влезает в окно 20x10 — камера следует за героем.
+    let g = Game::new(big_map_def());
+    let buf = g.build_screen_with(20, 10);
+    assert_eq!((buf.width, buf.height), (20, 10));
+    assert!(
+        buf_text(&buf).contains('@'),
+        "герой потерялся в окне камеры:\n{}",
+        buf_text(&buf)
+    );
+}
+
+#[test]
+fn menu_screen_fills_terminal() {
+    // Титульный экран растягивается на весь терминал: рамка идёт по краю.
+    let g = Game::new(demo_def());
+    let screen = Screen::MainMenu(main_menu());
+    let buf = build_app_screen_with(&g, &screen, Some((120, 40)));
+    assert_eq!((buf.width, buf.height), (120, 40));
+    assert_eq!(buf.cell(0, 0).ch, '╔');
+    assert_eq!(buf.cell(119, 39).ch, '╝');
+}
+
+#[test]
+fn menu_adapts_to_tiny_terminal() {
+    // На маленьком терминале меню ужимается и не падает.
+    let g = Game::new(demo_def());
+    let screen = Screen::MainMenu(main_menu());
+    let buf = build_app_screen_with(&g, &screen, Some((20, 8)));
+    assert_eq!((buf.width, buf.height), (20, 8));
+}
+
+#[test]
+fn resize_event_does_not_spend_turn() {
+    // Событие изменения размера окна — служебное: ход не тратится, экран тот же.
+    let original = demo_def();
+    let mut game = Game::new(original.clone());
+    let mut screen = Screen::Playing;
+    let flow = advance_with_size(
+        &mut game,
+        &original,
+        &mut screen,
+        Input::Resize,
+        Some((80, 24)),
+    );
+    assert_eq!(flow, Flow::Continue);
+    assert_eq!(game.turn, 0, "изменение размера не должно тратить ход");
+    assert!(matches!(screen, Screen::Playing));
+}

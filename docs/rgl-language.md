@@ -204,8 +204,10 @@ entity <тайл> <имя> <x> <y> [hp N] [max_hp N] [atk N] [def N] [player] [i
 * `atk N` — сила атаки;
 * `def N` — защита (вычитается из входящего урона, минимум 1);
 * `player` — игровой персонаж (**ровно один** на карту);
-* `item` — подбираемый предмет (исчезает при подборе);
-* `hostile` — враг: ходит к игроку и бьёт вблизи.
+* `item` — подбираемый предмет: при наступании героя попадает в **инвентарь**
+  (10 слотов, одинаковые имена складываются в стеки). Если все слоты заняты,
+  предмет остаётся на карте — см. [Гримуар рантайма](runtime-api.md#-инвентарь);
+* `hostile` — враг: идёт к герою в обход стен и бьёт вблизи.
 
 ```text
 entity hero   Hero   3 2   hp 14 atk 4 def 1 player
@@ -243,55 +245,50 @@ script "logic.lua"
 
 ---
 
-## 🧩 Полный пример
+## 🧩 Мини-пример
 
 ```text
-# tiny_dungeon.rgl — пример игры на движке rl_engine
-game "Tiny Dungeon"
-size 40 15
+# mini.rgl — комната, страж и золото на мшистом полу
+game "Mini"
+size 20 7
 vision 6
-victory collect
+victory kill
+theme night
 
-msg "Вы спускаетесь в крошечное подземелье."
-msg "Соберите всё золото и останьтесь живы."
+msg "Найди и повергни стража."
 
-tile floor   .  gray       walk see
-tile wall    #  dark_gray  solid opaque
-tile hero    @  yellow     walk see
-tile goblin  g  red        walk see
-tile gold    $  gold       walk see
+tile floor  .  gray       walk see stone
+tile moss   ,  green      walk see soft
+tile wall   #  dark_gray  solid opaque
+tile hero   @  yellow     walk see
+tile guard  g  red        walk see
+tile gold   $  gold       walk see
 
 map {
-"########################################"
-"#..........###..........###............#"
-"#..........###..........###............#"
-"#..........###..........###............#"
-"#..........###..........###............#"
-"#..........###..........###............#"
-"#####.############.##############.######"
-"#......................................#"
-"#####.############.##############.######"
-"#............###...........###.........#"
-"#............###...........###.........#"
-"#............###...........###.........#"
-"#............###...........###.........#"
-"#............###...........###.........#"
-"########################################"
+"####################"
+"#..................#"
+"#..,,,,,,,,,,,,....#"
+"#..,,,,,,,,,,,,....#"
+"#..................#"
+"#..................#"
+"####################"
 }
 
-entity hero   Hero   3 2   hp 14 atk 4 def 1 player
-entity goblin Goblin 18 3  hp 4  atk 2 def 0 hostile
-entity goblin Goblin 32 2  hp 4  atk 2 def 0 hostile
-entity gold   Gold   8 4   item
-entity gold   Gold   21 2  item
-entity gold   Gold   36 4  item
+entity hero  Hero  2 2 hp 12 atk 4 def 1 player
+entity guard Guard 15 4 hp 5 atk 2 def 0 hostile
+entity gold  Gold  17 2 item
 ```
 
-Полный рабочий пример —
-[`examples/tiny_dungeon.rgl`](../examples/tiny_dungeon.rgl). Сложное демо
-на всех возможностях языка (темы, поверхности, Lua-скрипт) —
-[`examples/ashen_crypt.rgl`](../examples/ashen_crypt.rgl) +
-[`examples/ashen_crypt.lua`](../examples/ashen_crypt.lua).
+Целиком готовые игры для запуска и разбора:
+
+| Пример | Что показывает |
+|---|---|
+| [`examples/tiny_dungeon.rgl`](../examples/tiny_dungeon.rgl) | минимальная игра на `collect` |
+| [`examples/inventory_demo.rgl`](../examples/inventory_demo.rgl) | стеки и лимит слотов инвентаря |
+| [`examples/script_demo.rgl`](../examples/script_demo.rgl) | Lua: подземелье мстит за золото |
+| [`examples/ashen_crypt.rgl`](../examples/ashen_crypt.rgl) | `theme inferno`, поверхности, все 12 событий Lua |
+| [`examples/hollow_depths.rgl`](../examples/hollow_depths.rgl) | большая игра: 5 зон, 27 предметов, 22 врага, босс |
+| [`examples/bone_king.rgl`](../examples/bone_king.rgl) | итог [гайда первого проекта](first-project-guide.md) |
 
 ---
 
