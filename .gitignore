@@ -1,4 +1,8 @@
 /target
+# кросс-сборочные артефакты (рабочие сборки) — не для репозитория
+/dist
+# готовые бинарники для Windows лежат в bin/windows/ (исключение из игнора)
+!/bin/windows/*.exe
 # build artifacts produced by `rlc build`
 tiny_dungeon
 ashen_crypt

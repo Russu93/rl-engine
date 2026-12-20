@@ -1672,6 +1672,11 @@ entity soul     Soul     <span class="nu">24 8</span>  item</pre>
           обновляет и запускает игры. Подкоманды <code>check</code> /
           <code>install</code> / <code>update</code> / <code>run</code> плюс
           интерактивное меню без аргументов.</li>
+      <li><strong>Готовые бинарники для Windows.</strong> В репозитории лежат
+          собранные <code>bin/windows/rl-launcher.exe</code> и
+          <code>bin/windows/rlc.exe</code> (x86_64, PE32+) — пользователь на
+          Windows скачивает их и запускает без сборки: команды <code>check</code> /
+          <code>run</code> / установка готовых игр не требуют Rust-тулчейна.</li>
       <li><strong>Умный AI врагов.</strong> Враги с <code>Ai::Hostile</code>
           больше не застревают за стеной: каждый ход строится поле расстояний от
           игрока (поиск в ширину по проходимым клеткам), и монстр шагает к

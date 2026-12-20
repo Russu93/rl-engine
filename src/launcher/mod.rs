@@ -130,8 +130,8 @@ fn make_prereq(name: &'static str, hint: &'static str) -> Prereq {
     }
 }
 
-/// Проверяет наличие собранного `rlc`: рядом с самим лаунчером, в
-/// `target/release` репозитория или в `PATH`.
+/// Проверяет наличие собранного `rlc`: рядом с самим лаунчером, в `PATH` или
+/// в `target/release` репозитория. Порядок поиска совпадает с [`find_rlc`].
 fn rlc_prereq() -> Prereq {
     const HINT: &str = "соберите движок: `rl-launcher install` или `cargo build --release`";
     let exe = engine_bin_name();
@@ -145,15 +145,15 @@ fn rlc_prereq() -> Prereq {
             }
         }
     }
-    // 2) В target/release репозитория движка.
+    // 2) В PATH.
+    if let Some(p) = which(&exe) {
+        return Prereq { name: "rlc", ok: true, version: Some(p.display().to_string()), hint: "" };
+    }
+    // 3) В target/release репозитория движка.
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let candidate = manifest.join("target").join("release").join(&exe);
     if candidate.is_file() {
         return Prereq { name: "rlc", ok: true, version: Some(candidate.display().to_string()), hint: "" };
-    }
-    // 3) В PATH.
-    if let Some(p) = which(&exe) {
-        return Prereq { name: "rlc", ok: true, version: Some(p.display().to_string()), hint: "" };
     }
     Prereq { name: "rlc", ok: false, version: None, hint: HINT }
 }
@@ -372,15 +372,48 @@ fn do_run(game: &str) -> Result<(), String> {
 
 /// Ищет бинарник `rlc` для запуска игр.
 fn find_rlc() -> Result<PathBuf, String> {
+    find_rlc_impl(None)
+}
+
+/// Реализация поиска `rlc` (с явным каталогом для тестов).
+///
+/// Порядок поиска:
+///   1. рядом с исполняемым файлом самого лаунчера (папка, куда его установили);
+///   2. в каталогах `PATH`;
+///   3. в `target/release` исходного репозитория (запуск из дерева разработки).
+///
+/// Так «переносной» запуск работает: достаточно положить `rlc.exe` и
+/// `rl-launcher.exe` в одну папку.
+fn find_rlc_impl(exe_dir: Option<&Path>) -> Result<PathBuf, String> {
     let exe = engine_bin_name();
+
+    // 1) Рядом с самим лаунчером.
+    let dir = match exe_dir {
+        Some(d) => Some(d.to_path_buf()),
+        None => std::env::current_exe().ok().and_then(|mut p| {
+            p.pop();
+            Some(p)
+        }),
+    };
+    if let Some(d) = dir {
+        let cand = d.join(&exe);
+        if cand.is_file() {
+            return Ok(cand);
+        }
+    }
+
+    // 2) В PATH.
     if let Some(p) = which(&exe) {
         return Ok(p);
     }
+
+    // 3) В target/release репозитория.
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let candidate = manifest.join("target").join("release").join(&exe);
     if candidate.is_file() {
         return Ok(candidate);
     }
+
     Err("rlc не найден — выполните `rl-launcher install`".to_string())
 }
 
@@ -635,5 +668,30 @@ mod tests {
         };
         assert!(s.up_to_date);
         assert_eq!(s.local_version, "0.3.0");
+    }
+
+    #[test]
+    fn find_rlc_prefers_sibling_dir() {
+        // Ищем rlc в папке, где лежит «лаунчер»: если рядом есть rlc —
+        // find_rlc должен вернуть именно его (сценарий переносного запуска).
+        let dir = std::env::temp_dir().join(format!("rl-launcher-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = engine_bin_name();
+        let fake = dir.join(&exe);
+        std::fs::write(&fake, b"").unwrap();
+
+        let found = find_rlc_impl(Some(&dir));
+        assert!(found.is_ok(), "rlc рядом с лаунчером не найден: {:?}", found);
+        assert_eq!(found.unwrap(), fake);
+
+        // Пустой каталог — rlc там не лежит; поиск либо находит в другом
+        // месте, либо честно сообщает об отсутствии, но не паникует.
+        let empty = std::env::temp_dir().join(format!("rl-launcher-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&empty).unwrap();
+        let _ = find_rlc_impl(Some(&empty));
+
+        let _ = std::fs::remove_file(&fake);
+        let _ = std::fs::remove_dir(&dir);
+        let _ = std::fs::remove_dir(&empty);
     }
 }
