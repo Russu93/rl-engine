@@ -61,8 +61,11 @@ rl-engine/
 │   │   ├── codegen.rs         # генерация временного крейта
 │   │   ├── build.rs           # запуск cargo build
 │   │   └── scaffold.rs        # rlc new: скелет нового проекта
+│   ├── launcher/
+│   │   └── mod.rs             # rl-launcher: ОС, зависимости, обновления, установка
 │   └── bin/
-│       └── rlc.rs             # точка входа компилятора
+│       ├── rlc.rs             # точка входа компилятора
+│       └── rl-launcher.rs     # точка входа лаунчера
 └── tests/
     └── integration.rs         # сквозной тест на примере игры
 ```

@@ -1,6 +1,6 @@
 [package]
 name = "rl-engine"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2021"
 description = "Minimal text-based roguelike engine: asset packer + game compiler (rlc)"
 license = "PolyForm-Noncommercial-1.0.0"
@@ -12,6 +12,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "rlc"
 path = "src/bin/rlc.rs"
+
+[[bin]]
+name = "rl-launcher"
+path = "src/bin/rl-launcher.rs"
 
 [dependencies]
 crossterm = "0.29"
