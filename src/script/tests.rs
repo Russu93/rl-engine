@@ -38,6 +38,7 @@ use crate::tile::{Color, TileDef};
             name: "Hero".into(),
             is_player: true,
             is_item: false,
+            heal: 0,
             ai: Ai::Static,
         }
     }

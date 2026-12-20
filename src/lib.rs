@@ -38,6 +38,8 @@ pub mod script;
 pub mod pack;
 /// Инвентарь игрока: предметы со стеками и ограниченным числом слотов.
 pub mod inventory;
+/// Экипировка героя: надетые предметы и их бонусы к характеристикам.
+pub mod equipment;
 
 // ---- Модуль тулчейна -----------------------------------------------------------
 
@@ -58,6 +60,7 @@ pub use tile::{Color, Surface, TileDef};
 pub use map::GameMap;
 pub use entity::{Ai, Entity};
 pub use inventory::{Inventory, Item};
+pub use equipment::{EquipRecipe, EquipSlot, Equipment};
 pub use ui::{
     draw_frame, Align, Dialog, DialogResult, FrameStyle, KeyHints, Label, Menu, MenuResult,
     ProgressBar, Rect, Size, Theme,

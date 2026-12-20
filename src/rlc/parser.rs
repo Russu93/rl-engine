@@ -31,6 +31,7 @@
 //! ```
 
 use crate::entity::{Ai, Entity};
+use crate::equipment::{EquipRecipe, EquipSlot};
 use crate::game::{GameDef, Victory};
 use crate::map::GameMap;
 use crate::tile::{color_by_name, Surface, TileDef};
@@ -64,6 +65,7 @@ pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, Str
     let mut tiles: Vec<TileDef> = Vec::new();
     let mut map_rows: Option<Vec<String>> = None;
     let mut entities: Vec<Entity> = Vec::new();
+    let mut equip: Vec<EquipRecipe> = Vec::new();
     let mut player_id: Option<u32> = None;
     let mut intro: Vec<String> = Vec::new();
     // Скрипты могут быть несколькими (модульность): файлы склеиваются в один
@@ -195,11 +197,15 @@ pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, Str
             }
             "entity" => {
                 // Сущность на карте. id присваивается по порядку (1-based).
-                let (e, is_player) =
+                let (e, is_player, recipe) =
                     parse_entity(&tokens, entities.len() as u32 + 1, &tiles)?;
                 // Запоминаем id игрока (должен быть ровно один).
                 if is_player {
                     player_id = Some(e.id);
+                }
+                // Экипируемый предмет заводит рецепт (по имени предмета).
+                if let Some(r) = recipe {
+                    equip.push(r);
                 }
                 entities.push(e);
             }
@@ -246,6 +252,7 @@ pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, Str
         intro,
         script,
         theme,
+        equip,
     })
 }
 
@@ -309,16 +316,20 @@ fn resolve_tile(s: &str, tiles: &[TileDef]) -> Option<u16> {
 
 /// Разбирает директиву `entity <тайл> <имя> <x> <y> [флаги...]`.
 ///
-/// Возвращает сущность и признак «это игрок» (чтобы вызывающий код запомнил
-/// `player_id`).
+/// Возвращает сущность, признак «это игрок» (чтобы вызывающий код запомнил
+/// `player_id`) и, если сущность экипируема (`equip slot <слот>`), её рецепт.
+///
+/// У экипируемого предмета флаги `atk`/`def`/`hp` — это **бонусы** рецепта, а не
+/// характеристики сущности: у предмета-экипируемого на карте атака/защита не
+/// нужны (он не атакует), поэтому сущности ставятся нулевые.
 fn parse_entity(
     tokens: &[String],
     id: u32,
     tiles: &[TileDef],
-) -> Result<(Entity, bool), String> {
+) -> Result<(Entity, bool, Option<EquipRecipe>), String> {
     if tokens.len() < 5 {
         return Err(
-            "entity: expected: entity <tile_id|tile_name> <name> <x> <y> [hp N] [atk N] [def N] [player] [item] [hostile]"
+            "entity: expected: entity <tile_id|tile_name> <name> <x> <y> [hp N] [atk N] [def N] [player] [item] [hostile] [heal N] [equip slot <weapon|armor|trinket>]"
                 .into(),
         );
     }
@@ -333,43 +344,51 @@ fn parse_entity(
         .parse()
         .map_err(|_| "entity: y must be an integer")?;
 
-    // Значения по умолчанию для характеристик.
-    let mut hp = 1i32;
-    let mut max_hp = 1i32;
-    let mut attack = 0i32;
-    let mut defense = 0i32;
+    // Числовые значения собираем в отдельные переменные: для экипируемого
+    // предмета `atk`/`def`/`hp` станут бонусами рецепта, для остальных —
+    // характеристиками сущности. Решаем в конце, зная флаг `equip`.
+    let mut hp_val: Option<i32> = None;
+    let mut max_hp_val: Option<i32> = None;
+    let mut atk_val: i32 = 0;
+    let mut def_val: i32 = 0;
     let mut is_player = false;
     let mut is_item = false;
+    let mut heal_val: Option<i32> = None;
     let mut ai = Ai::Static;
+    let mut is_equip = false;
+    let mut equip_slot: Option<EquipSlot> = None;
 
     // Разбираем именованные флаги после координат.
     let mut k = 5;
     while k < tokens.len() {
         match tokens[k].as_str() {
             "hp" => {
-                hp = tokens
-                    .get(k + 1)
-                    .and_then(|v| v.parse().ok())
-                    .ok_or("entity: hp needs a value")?;
-                max_hp = hp; // max_hp по умолчанию равен hp
+                hp_val = Some(
+                    tokens
+                        .get(k + 1)
+                        .and_then(|v| v.parse().ok())
+                        .ok_or("entity: hp needs a value")?,
+                );
                 k += 2;
             }
             "max_hp" => {
-                max_hp = tokens
-                    .get(k + 1)
-                    .and_then(|v| v.parse().ok())
-                    .ok_or("entity: max_hp needs a value")?;
+                max_hp_val = Some(
+                    tokens
+                        .get(k + 1)
+                        .and_then(|v| v.parse().ok())
+                        .ok_or("entity: max_hp needs a value")?,
+                );
                 k += 2;
             }
             "atk" | "attack" => {
-                attack = tokens
+                atk_val = tokens
                     .get(k + 1)
                     .and_then(|v| v.parse().ok())
                     .ok_or("entity: atk needs a value")?;
                 k += 2;
             }
             "def" | "defense" => {
-                defense = tokens
+                def_val = tokens
                     .get(k + 1)
                     .and_then(|v| v.parse().ok())
                     .ok_or("entity: def needs a value")?;
@@ -387,9 +406,68 @@ fn parse_entity(
                 ai = Ai::Hostile;
                 k += 1;
             }
+            "heal" => {
+                let v: i32 = tokens
+                    .get(k + 1)
+                    .and_then(|v| v.parse().ok())
+                    .ok_or("entity: heal needs a value")?;
+                if v < 0 {
+                    return Err("entity: heal must not be negative".into());
+                }
+                heal_val = Some(v);
+                k += 2;
+            }
+            "equip" => {
+                is_equip = true;
+                k += 1;
+            }
+            "slot" => {
+                let slot_name = tokens
+                    .get(k + 1)
+                    .ok_or("entity: slot needs a value (weapon|armor|trinket)")?;
+                equip_slot = Some(
+                    EquipSlot::by_name(slot_name)
+                        .ok_or_else(|| format!("entity: unknown slot '{}'", slot_name))?,
+                );
+                k += 2;
+            }
             other => return Err(format!("entity: unknown flag '{}'", other)),
         }
     }
+
+    // Экипируемый предмет: нужен и флаг `equip`, и указанный слот.
+    let recipe = if is_equip {
+        let slot = equip_slot
+            .ok_or("entity: equip requires 'slot <weapon|armor|trinket>'")?;
+        Some(EquipRecipe {
+            name: name.clone(),
+            tile: tile_id,
+            slot,
+            atk_bonus: atk_val,
+            def_bonus: def_val,
+            hp_bonus: hp_val.unwrap_or(0),
+        })
+    } else {
+        if equip_slot.is_some() {
+            return Err("entity: 'slot' requires the 'equip' flag".into());
+        }
+        None
+    };
+
+    // `heal` имеет смысл только у подбираемых предметов (зелий).
+    if heal_val.is_some() && !is_item {
+        return Err("entity: 'heal' requires the 'item' flag".into());
+    }
+    let heal = heal_val.unwrap_or(0);
+
+    // Характеристики сущности: у экипируемого предмета атаки/защиты нет.
+    let (hp, max_hp, attack, defense) = if recipe.is_some() {
+        (1, 1, 0, 0)
+    } else {
+        let hp = hp_val.unwrap_or(1);
+        let max_hp = max_hp_val.unwrap_or(hp);
+        (hp, max_hp, atk_val, def_val)
+    };
 
     let e = Entity {
         id,
@@ -403,9 +481,10 @@ fn parse_entity(
         name,
         is_player,
         is_item,
+        heal,
         ai,
     };
-    Ok((e, is_player))
+    Ok((e, is_player, recipe))
 }
 
 /// Разбивает строку на токены по пробелам, уважая двойные кавычки.
@@ -624,5 +703,130 @@ mod tests {
         let bad = src.replace("see soft", "see squishy");
         let err = parse(&bad).expect_err("неизвестный флаг — ошибка");
         assert!(err.contains("unknown flag"), "непонятная ошибка: {}", err);
+    }
+
+    #[test]
+    fn equip_entity_creates_recipe() {
+        // Экипируемый предмет: флаг `equip` + слот + бонусы.
+        let src = [
+            "game \"Equip test\"",
+            "size 5 3",
+            "tile floor . gray walk see",
+            "tile wall  # dark_gray solid opaque",
+            "tile hero  @ yellow walk see",
+            "tile sword / gray walk see",
+            "map {",
+            "\"#####\"",
+            "\"#@.($\"",
+            "\"#####\"",
+            "}",
+            "entity hero Hero 1 1 hp 10 atk 3 def 1 player",
+            "entity sword Sword 2 1 item equip slot weapon atk 2",
+        ]
+        .join("\n");
+        let def = parse(&src).expect("parse");
+        // Рецепт завёлся: имя, слот, бонус атаки.
+        assert_eq!(def.equip.len(), 1);
+        let r = &def.equip[0];
+        assert_eq!(r.name, "Sword");
+        assert_eq!(r.slot, crate::equipment::EquipSlot::Weapon);
+        assert_eq!(r.atk_bonus, 2);
+        assert_eq!(r.def_bonus, 0);
+        // Сущность-предмет на карте: экипируемый, но без атаки/защиты.
+        let sword = def.entities.iter().find(|e| e.name == "Sword").unwrap();
+        assert!(sword.is_item);
+        assert_eq!(sword.attack, 0);
+        assert_eq!(sword.defense, 0);
+    }
+
+    #[test]
+    fn equip_slot_and_flag_validation() {
+        let base: Vec<String> = vec![
+            "game \"Equip test\"".into(),
+            "size 5 3".into(),
+            "tile floor . gray walk see".into(),
+            "tile wall  # dark_gray solid opaque".into(),
+            "tile hero  @ yellow walk see".into(),
+            "tile sword / gray walk see".into(),
+            "map {".into(),
+            "\"#####\"".into(),
+            "\"#@.($\"".into(),
+            "\"#####\"".into(),
+            "}".into(),
+            "entity hero Hero 1 1 hp 10 atk 3 def 1 player".into(),
+        ];
+        // `equip` без `slot` — ошибка.
+        let mut no_slot = base.clone();
+        no_slot.push("entity sword Sword 2 1 item equip".into());
+        let err = parse(&no_slot.join("\n")).expect_err("equip без slot должен падать");
+        assert!(err.contains("slot"), "непонятная ошибка: {}", err);
+
+        // `slot` без `equip` — ошибка.
+        let mut no_equip = base.clone();
+        no_equip.push("entity sword Sword 2 1 item slot weapon".into());
+        let err = parse(&no_equip.join("\n")).expect_err("slot без equip должен падать");
+        assert!(err.contains("equip"), "непонятная ошибка: {}", err);
+
+        // Неизвестный слот — ошибка.
+        let mut bad_slot = base;
+        bad_slot.push("entity sword Sword 2 1 item equip slot shield".into());
+        let err = parse(&bad_slot.join("\n")).expect_err("неизвестный слот должен падать");
+        assert!(err.contains("unknown slot"), "непонятная ошибка: {}", err);
+    }
+
+    #[test]
+    fn heal_flag_sets_item_heal() {
+        // Лечебный предмет: `item heal N` — значение лечения на сущности.
+        let src = [
+            "game \"Heal test\"",
+            "size 5 3",
+            "tile floor . gray walk see",
+            "tile wall  # dark_gray solid opaque",
+            "tile hero  @ yellow walk see",
+            "tile potion ! magenta walk see",
+            "map {",
+            "\"#####\"",
+            "\"#@.(!$\"",
+            "\"#####\"",
+            "}",
+            "entity hero Hero 1 1 hp 10 atk 3 def 1 player",
+            "entity potion Potion 2 1 item heal 5",
+        ]
+        .join("\n");
+        let def = parse(&src).expect("parse");
+        let potion = def.entities.iter().find(|e| e.name == "Potion").unwrap();
+        assert!(potion.is_item);
+        assert_eq!(potion.heal, 5);
+        // Обычный предмет без флага heal — 0.
+        assert_eq!(def.entities.iter().find(|e| e.is_player).unwrap().heal, 0);
+    }
+
+    #[test]
+    fn heal_requires_item_and_is_non_negative() {
+        let base = [
+            "game \"Heal test\"",
+            "size 5 3",
+            "tile floor . gray walk see",
+            "tile wall  # dark_gray solid opaque",
+            "tile hero  @ yellow walk see",
+            "tile goblin g red walk see",
+            "map {",
+            "\"#####\"",
+            "\"#@.(!$\"",
+            "\"#####\"",
+            "}",
+            "entity hero Hero 1 1 hp 10 atk 3 def 1 player",
+        ];
+        // `heal` без `item` — ошибка.
+        let mut no_item: Vec<String> = base.iter().map(|s| s.to_string()).collect();
+        no_item.push("entity goblin Goblin 2 1 heal 5".into());
+        let err = parse(&no_item.join("\n")).expect_err("heal без item должен падать");
+        assert!(err.contains("item"), "непонятная ошибка: {}", err);
+
+        // Отрицательное лечение — ошибка.
+        let mut negative: Vec<String> = base.iter().map(|s| s.to_string()).collect();
+        negative.push("entity goblin Goblin 2 1 item heal -3".into());
+        let err = parse(&negative.join("\n")).expect_err("heal < 0 должен падать");
+        assert!(err.contains("negative"), "непонятная ошибка: {}", err);
     }
 }

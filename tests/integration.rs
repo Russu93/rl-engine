@@ -155,6 +155,43 @@ fn inventory_demo_collects_into_slots() {
     assert_eq!(game.inventory().count_of("Torch"), 1);
 }
 #[test]
+fn equip_demo_picks_up_and_wears_gear() {
+    // Пример экипировки: рецепты доезжают до pack/unpack, а герой может
+    // подобрать меч и надеть его — атака растёт.
+    let path = format!("{}/examples/equip_demo.rgl", env!("CARGO_MANIFEST_DIR"));
+    let src = std::fs::read_to_string(&path).expect("read equip demo");
+    let def = parser::parse(&src).expect("parse equip demo");
+    assert_eq!(def.name, "Equip Demo");
+    assert_eq!(def.equip.len(), 4, "Sword, Axe, Mail и Amulet");
+
+    // Round-trip pack/unpack сохраняет рецепты.
+    let bytes = rl_engine::pack::pack(&def);
+    let back = rl_engine::pack::unpack(&bytes).expect("unpack");
+    assert_eq!(back.equip.len(), def.equip.len());
+    assert_eq!(back.equip[0].name, "Sword");
+    assert_eq!(back.equip[0].atk_bonus, 2);
+
+    // В примере есть лечебные зелья: два Potion с heal=5, и это значение
+    // переживает pack/unpack.
+    let potions: Vec<_> = back.entities.iter().filter(|e| e.name == "Potion").collect();
+    assert_eq!(potions.len(), 2, "два зелья в примере");
+    assert!(potions.iter().all(|p| p.heal == 5), "у зелий heal=5");
+
+    // Headless-прогон: от (2,2) до меча в (6,2) — четыре шага вправо.
+    let mut game = Game::new(def);
+    let base_atk = game.player().attack;
+    for _ in 0..4 {
+        game.step(Input::Right);
+    }
+    assert!(game.inventory().has("Sword"), "меч должен быть подобран");
+
+    assert!(game.equip_item("Sword"));
+    assert_eq!(game.player().attack, base_atk + 2, "меч даёт +2 к атаке");
+    assert!(!game.inventory().has("Sword"));
+    assert!(game.player().hp > 0, "герой должен остаться жив");
+}
+
+#[test]
 fn hollow_depths_parses_packs_and_runs_lua_without_errors() {
     // Большая игра-пример: 96x44, пять зон, 50 сущностей и Lua-логика.
     let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");

@@ -3,6 +3,7 @@
 use super::app::{advance, advance_with_size, build_app_screen, build_app_screen_with, main_menu, Flow, Screen};
 use super::*;
 use crate::entity::{Ai, Entity};
+use crate::equipment::{EquipRecipe, EquipSlot};
 use crate::map::GameMap;
 use crate::script;
 use crate::sound::{self, Sfx};
@@ -31,9 +32,9 @@ use std::collections::HashSet;
         ];
         let map = GameMap::from_rows(&rows, &tiles);
         let entities = vec![
-            Entity { id: 1, tile: 2, x: 1, y: 1, hp: 10, max_hp: 10, attack: 3, defense: 1, name: "Hero".into(), is_player: true, is_item: false, ai: Ai::Static },
-            Entity { id: 2, tile: 4, x: 3, y: 1, hp: 1, max_hp: 1, attack: 0, defense: 0, name: "gold".into(), is_player: false, is_item: true, ai: Ai::Static },
-            Entity { id: 3, tile: 3, x: 3, y: 2, hp: 4, max_hp: 4, attack: 2, defense: 0, name: "Goblin".into(), is_player: false, is_item: false, ai: Ai::Hostile },
+            Entity { id: 1, tile: 2, x: 1, y: 1, hp: 10, max_hp: 10, attack: 3, defense: 1, name: "Hero".into(), is_player: true, is_item: false, heal: 0, ai: Ai::Static },
+            Entity { id: 2, tile: 4, x: 3, y: 1, hp: 1, max_hp: 1, attack: 0, defense: 0, name: "gold".into(), is_player: false, is_item: true, heal: 0, ai: Ai::Static },
+            Entity { id: 3, tile: 3, x: 3, y: 2, hp: 4, max_hp: 4, attack: 2, defense: 0, name: "Goblin".into(), is_player: false, is_item: false, heal: 0, ai: Ai::Hostile },
         ];
         GameDef {
             name: "demo".into(),
@@ -48,6 +49,7 @@ use std::collections::HashSet;
             intro: vec!["Добро пожаловать.".into()],
             script: None,
             theme: ui::Theme::default(),
+            equip: vec![],
         }
     }
 
@@ -71,7 +73,7 @@ use std::collections::HashSet;
         rows.push("#".repeat(width));
         let map = GameMap::from_rows(&rows, &tiles);
         let mut entities = vec![
-            Entity { id: 1, tile: 2, x: 1, y: 1, hp: 10, max_hp: 10, attack: 3, defense: 1, name: "Hero".into(), is_player: true, is_item: false, ai: Ai::Static },
+            Entity { id: 1, tile: 2, x: 1, y: 1, hp: 10, max_hp: 10, attack: 3, defense: 1, name: "Hero".into(), is_player: true, is_item: false, heal: 0, ai: Ai::Static },
         ];
         for (i, name) in item_names.iter().enumerate() {
             entities.push(Entity {
@@ -81,7 +83,7 @@ use std::collections::HashSet;
                 y: 1,
                 hp: 1, max_hp: 1, attack: 0, defense: 0,
                 name: (*name).into(),
-                is_player: false, is_item: true, ai: Ai::Static,
+                is_player: false, is_item: true, heal: 0, ai: Ai::Static,
             });
         }
         GameDef {
@@ -97,6 +99,7 @@ use std::collections::HashSet;
             intro: vec![],
             script: None,
             theme: ui::Theme::default(),
+            equip: vec![],
         }
     }
 
@@ -156,6 +159,231 @@ use std::collections::HashSet;
             g.log.iter().any(|l| l.contains("Инвентарь полон")),
             "нет сообщения о полном инвентаре"
         );
+    }
+
+    /// Карта-коридор с экипируемыми предметами: герой (1,1), предметы в (2,1),
+    /// (3,1), … Имена предметов совпадают с рецептами в `def.equip`.
+    fn equip_corridor_def(item_names: &[&str], recipes: Vec<EquipRecipe>) -> GameDef {
+        let mut def = corridor_items_def(item_names);
+        def.equip = recipes;
+        def
+    }
+
+    fn weapon_recipe(name: &str, atk: i32) -> EquipRecipe {
+        EquipRecipe {
+            name: name.into(),
+            tile: 3,
+            slot: EquipSlot::Weapon,
+            atk_bonus: atk,
+            def_bonus: 0,
+            hp_bonus: 0,
+        }
+    }
+
+    #[test]
+    fn equip_applies_bonus_and_moves_item() {
+        // Меч +2 к атаке: после надевания атака героя 3 → 5, предмет уходит
+        // из инвентаря в слот.
+        let def = equip_corridor_def(&["Sword", "gold"], vec![weapon_recipe("Sword", 2)]);
+        let mut g = Game::new(def);
+        g.step(Input::Right); // подбираем Sword в (2,1)
+        assert!(g.inventory().has("Sword"));
+        assert_eq!(g.player().attack, 3);
+
+        assert!(g.equip_item("Sword"));
+        assert_eq!(g.player().attack, 5, "бонус меча должен примениться");
+        assert_eq!(g.player().defense, 1);
+        assert!(!g.inventory().has("Sword"), "предмет уходит из инвентаря");
+        assert_eq!(
+            g.equipment().worn(EquipSlot::Weapon).map(|r| r.name.as_str()),
+            Some("Sword")
+        );
+        assert_eq!(g.equipment().atk_bonus(), 2);
+    }
+
+    #[test]
+    fn unequip_restores_stats_and_inventory() {
+        // Снятие возвращает предмет в инвентарь и снимает бонус.
+        let def = equip_corridor_def(&["Sword", "gold"], vec![weapon_recipe("Sword", 2)]);
+        let mut g = Game::new(def);
+        g.step(Input::Right);
+        g.equip_item("Sword");
+        assert_eq!(g.player().attack, 5);
+
+        assert!(g.unequip_slot(EquipSlot::Weapon));
+        assert_eq!(g.player().attack, 3, "бонус должен сняться");
+        assert!(g.inventory().has("Sword"), "предмет возвращается в инвентарь");
+        assert!(g.equipment().is_empty());
+        // Повторное снятие пустого слота — ничего.
+        assert!(!g.unequip_slot(EquipSlot::Weapon));
+    }
+
+    #[test]
+    fn equip_replaces_occupied_slot() {
+        // Надевание второго меча возвращает первый в инвентарь.
+        let def = equip_corridor_def(
+            &["Sword", "Axe", "gold"],
+            vec![weapon_recipe("Sword", 2), weapon_recipe("Axe", 4)],
+        );
+        let mut g = Game::new(def);
+        g.step(Input::Right); // Sword
+        g.step(Input::Right); // Axe
+        g.equip_item("Sword");
+        assert_eq!(g.player().attack, 5); // 3 + 2
+
+        g.equip_item("Axe"); // заменяет меч
+        assert_eq!(g.player().attack, 7, "3 + 4 (топор, без старого меча)");
+        assert_eq!(
+            g.equipment().worn(EquipSlot::Weapon).map(|r| r.name.as_str()),
+            Some("Axe")
+        );
+        assert!(g.inventory().has("Sword"), "старый меч вернулся в инвентарь");
+    }
+
+    #[test]
+    fn equip_hp_bonus_raises_current_hp() {
+        // Броня +5 к макс. HP: при надевании растёт и текущее HP.
+        let armor = EquipRecipe {
+            name: "Mail".into(),
+            tile: 3,
+            slot: EquipSlot::Armor,
+            atk_bonus: 0,
+            def_bonus: 1,
+            hp_bonus: 5,
+        };
+        let def = equip_corridor_def(&["Mail", "gold"], vec![armor]);
+        let mut g = Game::new(def);
+        g.step(Input::Right);
+        g.equip_item("Mail");
+        assert_eq!(g.player().max_hp, 15);
+        assert_eq!(g.player().hp, 15, "текущее HP растёт вместе с максимумом");
+        assert_eq!(g.player().defense, 2);
+    }
+
+    #[test]
+    fn equip_rejects_unknown_and_missing_items() {
+        // Неэкипируемый предмет и предмет вне инвентаря — отказ.
+        let def = equip_corridor_def(&["Sword", "gold"], vec![weapon_recipe("Sword", 2)]);
+        let mut g = Game::new(def);
+        // gold не экипируется (нет рецепта).
+        assert!(!g.equip_item("gold"));
+        // Sword есть в рецептах, но ещё не подобран.
+        assert!(!g.equip_item("Sword"));
+        assert!(g.equipment().is_empty());
+    }
+
+    /// Карта-коридор с лечебными предметами: герой (1,1), предметы в (2,1),
+    /// (3,1), … Каждый предмет получает своё лечение из `specs`.
+    ///
+    /// В дальнем конце коридора стоит одинокая летучая мышь — она нужна, чтобы
+    /// условие победы `KillAllHostiles` не срабатывало преждевременно (враг
+    /// жив) и не мешало проверкам за несколько шагов.
+    fn heal_corridor_def(specs: &[(&str, i32)]) -> GameDef {
+        let width = specs.len() + 8; // запас справа под врага
+        let tiles = vec![
+            TileDef::new('.', Color::new(150, 150, 150), "floor"),
+            TileDef::new('#', Color::new(100, 100, 100), "wall").walkable(false).transparent(false),
+            TileDef::new('@', Color::new(255, 255, 100), "hero"),
+            TileDef::new('x', Color::new(255, 200, 60), "item"),
+            TileDef::new('b', Color::new(200, 120, 200), "bat"),
+        ];
+        let mut rows = vec!["#".repeat(width)];
+        let mut mid = String::from("#");
+        mid.push_str(&".".repeat(width - 2));
+        mid.push('#');
+        rows.push(mid);
+        rows.push("#".repeat(width));
+        let map = GameMap::from_rows(&rows, &tiles);
+        let mut entities = vec![
+            Entity { id: 1, tile: 2, x: 1, y: 1, hp: 10, max_hp: 10, attack: 3, defense: 1, name: "Hero".into(), is_player: true, is_item: false, heal: 0, ai: Ai::Static },
+        ];
+        for (i, (name, heal)) in specs.iter().enumerate() {
+            entities.push(Entity {
+                id: 100 + i as u32,
+                tile: 3,
+                x: 2 + i as i32,
+                y: 1,
+                hp: 1, max_hp: 1, attack: 0, defense: 0,
+                name: (*name).into(),
+                is_player: false, is_item: true, heal: *heal, ai: Ai::Static,
+            });
+        }
+        // Летучая мышь в дальнем конце — единственный враг для условия победы.
+        entities.push(Entity {
+            id: 200,
+            tile: 4,
+            x: (width - 2) as i32,
+            y: 1,
+            hp: 2, max_hp: 2, attack: 1, defense: 0,
+            name: "Bat".into(),
+            is_player: false, is_item: false, heal: 0, ai: Ai::Hostile,
+        });
+        GameDef {
+            name: "heal-test".into(),
+            width,
+            height: 3,
+            vision_radius: 4,
+            tiles,
+            map,
+            entities,
+            player_id: 1,
+            victory: Victory::KillAllHostiles,
+            intro: vec![],
+            script: None,
+            theme: ui::Theme::default(),
+            equip: vec![],
+        }
+    }
+
+    #[test]
+    fn drink_potion_heals_and_consumes_stack() {
+        // Зелье +5 HP: герой ранен, пьёт — HP растёт, стек уменьшается.
+        let mut def = heal_corridor_def(&[("Potion", 5), ("Potion", 5)]);
+        def.entities[0].hp = 4; // герой уже ранен: 4 из 10
+        let mut g = Game::new(def);
+        g.step(Input::Right); // Potion в (2,1)
+        g.step(Input::Right); // Potion в (3,1) — стек ×2
+        assert_eq!(g.inventory().count_of("Potion"), 2);
+        assert_eq!(g.heal_amount("Potion"), 5);
+        assert_eq!(g.player().hp, 4);
+        assert!(g.drink_potion("Potion"));
+        assert_eq!(g.player().hp, 9, "4 + 5 = 9");
+        assert_eq!(g.inventory().count_of("Potion"), 1, "один потрачен");
+        // Ещё раз: 9 + 5 = 10 (не выше максимума 10).
+        assert!(g.drink_potion("Potion"));
+        assert_eq!(g.player().hp, 10, "HP не превышает максимум");
+        assert!(!g.inventory().has("Potion"), "стек опустошён");
+    }
+
+    #[test]
+    fn drink_potion_refuses_when_full_or_missing() {
+        // Полное HP — зелье не тратится; неизвестный/отсутствующий — отказ.
+        let def = heal_corridor_def(&[("Potion", 5), ("Gold", 0)]);
+        let mut g = Game::new(def);
+        g.step(Input::Right); // Potion
+        g.step(Input::Right); // Gold
+        // Герой полон (10/10) — пить нечего.
+        assert!(!g.drink_potion("Potion"));
+        assert_eq!(g.inventory().count_of("Potion"), 1, "зелье не потрачено");
+        // Gold не лечебный.
+        assert!(!g.drink_potion("Gold"));
+        // Зелья нет в инвентаре.
+        assert!(!g.drink_potion("Elixir"));
+    }
+
+    #[test]
+    fn healable_stacks_lists_only_potions() {
+        // В списке зелий только лечебные стеки с количеством.
+        let def = heal_corridor_def(&[("Potion", 5), ("Gold", 0), ("Potion", 5)]);
+        let mut g = Game::new(def);
+        g.step(Input::Right);
+        g.step(Input::Right);
+        g.step(Input::Right);
+        let stacks = g.healable_stacks();
+        assert_eq!(stacks.len(), 1, "Gold не лечебный");
+        assert_eq!(stacks[0].0, "Potion");
+        assert_eq!(stacks[0].1, 5);
+        assert_eq!(stacks[0].2, 2, "в стеке два зелья");
     }
 
     #[test]
@@ -265,6 +493,94 @@ use std::collections::HashSet;
         assert_eq!(game.turn, 0);
         assert_eq!(game.player().x, 1);
         assert_eq!(game.player().y, 1);
+    }
+
+    #[test]
+    fn equip_screen_opens_and_wears_item() {
+        let def = equip_corridor_def(&["Sword", "gold"], vec![weapon_recipe("Sword", 2)]);
+        let original = def.clone();
+        let mut game = Game::new(def);
+        let mut screen = Screen::Playing;
+
+        // Подбираем меч в (2,1).
+        advance(&mut game, &original, &mut screen, Input::Right);
+        assert!(game.inventory().has("Sword"));
+
+        // E открывает экран экипировки и не тратит ход.
+        let turn = game.turn;
+        advance(&mut game, &original, &mut screen, Input::Char('e'));
+        assert!(matches!(screen, Screen::Equipment { .. }));
+        assert_eq!(game.turn, turn, "открытие экипировки не тратит ход");
+
+        // Меню рисуется поверх партии; первый пункт — надеть меч.
+        let text = buf_text(&build_app_screen(&game, &screen));
+        assert!(text.contains("Экипировка"), "нет заголовка:\n{}", text);
+        assert!(text.contains("Надеть: Sword"), "нет пункта надевания:\n{}", text);
+
+        // Enter надевает меч и перестраивает экран.
+        advance(&mut game, &original, &mut screen, Input::Confirm);
+        assert!(matches!(screen, Screen::Equipment { .. }), "экран не закрывается");
+        assert_eq!(game.player().attack, 5);
+        let text = buf_text(&build_app_screen(&game, &screen));
+        assert!(text.contains("Снять: Sword"), "нет пункта снятия:\n{}", text);
+
+        // Esc закрывает экран и возвращает к партии.
+        advance(&mut game, &original, &mut screen, Input::Back);
+        assert!(matches!(screen, Screen::Playing));
+    }
+
+    #[test]
+    fn equip_screen_does_not_open_without_gear() {
+        // Без экипируемых предметов и надетых вещей E ничего не открывает.
+        let original = demo_def();
+        let mut game = Game::new(original.clone());
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Char('e'));
+        assert!(matches!(screen, Screen::Playing));
+    }
+
+    #[test]
+    fn potion_screen_opens_and_drinks() {
+        // P открывает экран зелий; Enter выпивает и лечит героя.
+        let mut def = heal_corridor_def(&[("Potion", 5), ("Potion", 5)]);
+        def.entities[0].hp = 4;
+        let original = def.clone();
+        let mut game = Game::new(def);
+        let mut screen = Screen::Playing;
+        // Подбираем оба зелья (стек ×2).
+        advance(&mut game, &original, &mut screen, Input::Right);
+        advance(&mut game, &original, &mut screen, Input::Right);
+        assert_eq!(game.inventory().count_of("Potion"), 2);
+
+        // P открывает экран зелий и не тратит ход.
+        let turn = game.turn;
+        advance(&mut game, &original, &mut screen, Input::Char('p'));
+        assert!(matches!(screen, Screen::Potions { .. }));
+        assert_eq!(game.turn, turn, "открытие зелий не тратит ход");
+        let text = buf_text(&build_app_screen(&game, &screen));
+        assert!(text.contains("Зелья"), "нет заголовка:\n{}", text);
+        assert!(text.contains("Выпить: Potion (+5 HP) ×2"), "нет пункта:\n{}", text);
+
+        // Enter выпивает: +5 HP, экран остаётся (ещё одно зелье).
+        advance(&mut game, &original, &mut screen, Input::Confirm);
+        assert!(matches!(screen, Screen::Potions { .. }));
+        assert_eq!(game.player().hp, 9);
+        assert_eq!(game.inventory().count_of("Potion"), 1);
+
+        // Ещё Enter — лечимся до максимума и закрываем экран (пить нечем).
+        advance(&mut game, &original, &mut screen, Input::Confirm);
+        assert!(matches!(screen, Screen::Playing));
+        assert_eq!(game.player().hp, 10);
+    }
+
+    #[test]
+    fn potion_screen_does_not_open_without_potions() {
+        // Без лечебных предметов в инвентаре P ничего не открывает.
+        let original = demo_def();
+        let mut game = Game::new(original.clone());
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Char('p'));
+        assert!(matches!(screen, Screen::Playing));
     }
 
     #[test]
@@ -398,8 +714,8 @@ use std::collections::HashSet;
         ];
         def.map = GameMap::from_rows(&rows, &def.tiles);
         def.entities = vec![
-            Entity { id: 1, tile: 2, x: 1, y: 1, hp: 10, max_hp: 10, attack: 3, defense: 1, name: "Hero".into(), is_player: true, is_item: false, ai: Ai::Static },
-            Entity { id: 2, tile: 4, x: 1, y: 2, hp: 1, max_hp: 1, attack: 0, defense: 0, name: "gold".into(), is_player: false, is_item: true, ai: Ai::Static },
+            Entity { id: 1, tile: 2, x: 1, y: 1, hp: 10, max_hp: 10, attack: 3, defense: 1, name: "Hero".into(), is_player: true, is_item: false, heal: 0, ai: Ai::Static },
+            Entity { id: 2, tile: 4, x: 1, y: 2, hp: 1, max_hp: 1, attack: 0, defense: 0, name: "gold".into(), is_player: false, is_item: true, heal: 0, ai: Ai::Static },
         ];
         def
     }
@@ -555,8 +871,8 @@ use std::collections::HashSet;
         def.victory = Victory::KillAllHostiles;
         def.map = GameMap::from_rows(&rows, &def.tiles);
         def.entities = vec![
-            Entity { id: 1, tile: 2, x: 3, y: 3, hp: 40, max_hp: 40, attack: 3, defense: 1, name: "Hero".into(), is_player: true, is_item: false, ai: Ai::Static },
-            Entity { id: 3, tile: 3, x: 3, y: 1, hp: 4, max_hp: 4, attack: 2, defense: 0, name: "Goblin".into(), is_player: false, is_item: false, ai: Ai::Hostile },
+            Entity { id: 1, tile: 2, x: 3, y: 3, hp: 40, max_hp: 40, attack: 3, defense: 1, name: "Hero".into(), is_player: true, is_item: false, heal: 0, ai: Ai::Static },
+            Entity { id: 3, tile: 3, x: 3, y: 1, hp: 4, max_hp: 4, attack: 2, defense: 0, name: "Goblin".into(), is_player: false, is_item: false, heal: 0, ai: Ai::Hostile },
         ];
         def
     }
@@ -620,7 +936,7 @@ use std::collections::HashSet;
     fn monsters_do_not_stack_on_one_cell() {
         // Два гоблина рядом: на одну клетку никто не встанет — второй подождёт.
         let mut def = walled_def();
-        def.entities.push(Entity { id: 4, tile: 3, x: 2, y: 1, hp: 4, max_hp: 4, attack: 2, defense: 0, name: "Goblin2".into(), is_player: false, is_item: false, ai: Ai::Hostile });
+        def.entities.push(Entity { id: 4, tile: 3, x: 2, y: 1, hp: 4, max_hp: 4, attack: 2, defense: 0, name: "Goblin2".into(), is_player: false, is_item: false, heal: 0, ai: Ai::Hostile });
         let mut g = Game::new(def);
         for _ in 0..6 {
             g.step(Input::Wait);
@@ -662,7 +978,7 @@ fn big_map_def() -> GameDef {
         map.set(39, y, 1);
     }
     let entities = vec![
-        Entity { id: 1, tile: 2, x: 20, y: 15, hp: 10, max_hp: 10, attack: 3, defense: 1, name: "Hero".into(), is_player: true, is_item: false, ai: Ai::Static },
+        Entity { id: 1, tile: 2, x: 20, y: 15, hp: 10, max_hp: 10, attack: 3, defense: 1, name: "Hero".into(), is_player: true, is_item: false, heal: 0, ai: Ai::Static },
     ];
     GameDef {
         name: "big".into(),
@@ -677,6 +993,7 @@ fn big_map_def() -> GameDef {
         intro: vec![],
         script: None,
         theme: ui::Theme::default(),
+        equip: vec![],
     }
 }
 

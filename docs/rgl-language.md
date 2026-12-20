@@ -194,6 +194,7 @@ map {
 
 ```text
 entity <тайл> <имя> <x> <y> [hp N] [max_hp N] [atk N] [def N] [player] [item] [hostile]
+       [heal N] [equip slot <weapon|armor|trinket>]
 ```
 
 * `<тайл>` — имя тайла (или его числовой индекс) — задаёт символ и цвет;
@@ -207,12 +208,19 @@ entity <тайл> <имя> <x> <y> [hp N] [max_hp N] [atk N] [def N] [player] [i
 * `item` — подбираемый предмет: при наступании героя попадает в **инвентарь**
   (10 слотов, одинаковые имена складываются в стеки). Если все слоты заняты,
   предмет остаётся на карте — см. [Гримуар рантайма](runtime-api.md#-инвентарь);
-* `hostile` — враг: идёт к герою в обход стен и бьёт вблизи.
+* `hostile` — враг: идёт к герою в обход стен и бьёт вблизи;
+* `heal N` — лечебный предмет (только вместе с `item`): при употреблении
+  восстанавливает `N` HP; экран зелий открывается по `P`;
+* `equip slot <weapon|armor|trinket>` — экипируемый предмет: надеть можно
+  клавишей `E`. У такого предмета `atk`/`def`/`hp` — это **бонусы** к
+  характеристикам героя, а не его собственные (экран экипировки — `E`).
 
 ```text
 entity hero   Hero   3 2   hp 14 atk 4 def 1 player
 entity goblin Goblin 24 2  hp 4  atk 2 def 0 hostile
 entity gold   Gold   21 3  item
+entity potion Potion 19 5  item heal 5
+entity sword  Sword  12 3  item equip slot weapon atk 2
 ```
 
 Идентификаторы сущностей присваиваются по порядку (1, 2, 3, …); игрок
@@ -285,6 +293,7 @@ entity gold  Gold  17 2 item
 |---|---|
 | [`examples/tiny_dungeon.rgl`](../examples/tiny_dungeon.rgl) | минимальная игра на `collect` |
 | [`examples/inventory_demo.rgl`](../examples/inventory_demo.rgl) | стеки и лимит слотов инвентаря |
+| [`examples/equip_demo.rgl`](../examples/equip_demo.rgl) | экипировка (`E`) и зелья (`P`) |
 | [`examples/script_demo.rgl`](../examples/script_demo.rgl) | Lua: подземелье мстит за золото |
 | [`examples/ashen_crypt.rgl`](../examples/ashen_crypt.rgl) | `theme inferno`, поверхности, все 12 событий Lua |
 | [`examples/hollow_depths.rgl`](../examples/hollow_depths.rgl) | большая игра: 5 зон, 27 предметов, 22 врага, босс |
@@ -305,6 +314,11 @@ entity gold  Gold  17 2 item
 | `tile: unknown flag '...'` | опечатка во флаге тайла |
 | `entity: unknown tile '...'` | тайл с таким именем не объявлен |
 | `entity: unknown flag '...'` | опечатка во флаге сущности |
+| `entity: 'heal' requires the 'item' flag` | `heal N` без `item` |
+| `entity: heal must not be negative` | `heal` с отрицательным числом |
+| `entity: equip requires 'slot <weapon\|armor\|trinket>'` | `equip` без слота |
+| `entity: 'slot' requires the 'equip' flag` | `slot` без `equip` |
+| `entity: unknown slot '...'` | неизвестный слот (только `weapon`/`armor`/`trinket`) |
 | `unterminated map block` | не хватает `}` у блока `map` |
 | `expected: script "<file.lua>"` | после `script` нет имени файла |
 | `only one 'script' directive allowed` | в файле две директивы `script` |

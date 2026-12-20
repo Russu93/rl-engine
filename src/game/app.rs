@@ -5,6 +5,7 @@
 //! и рисует кадры через [`ui`](crate::ui) виджеты.
 
 use super::state::{Game, GameDef, HUD_H, MIN_SCREEN_W};
+use crate::equipment::EquipSlot;
 use crate::pack;
 use crate::sound::{self, Sfx};
 use crate::term::{self, Input, ScreenBuffer, Terminal};
@@ -21,6 +22,26 @@ pub(super) enum HelpBack {
     Paused,
 }
 
+/// Действие экрана экипировки: привязано к пункту меню по индексу.
+#[derive(Clone, Debug)]
+pub(super) enum EquipAction {
+    /// Снять предмет из слота.
+    Unequip(EquipSlot),
+    /// Надеть предмет из инвентаря по имени.
+    Equip(String),
+    /// Закрыть экран и вернуться к партии.
+    Close,
+}
+
+/// Действие экрана зелий: привязано к пункту меню по индексу.
+#[derive(Clone, Debug)]
+pub(super) enum PotionAction {
+    /// Выпить лечебный предмет с таким именем.
+    Drink(String),
+    /// Закрыть экран и вернуться к партии.
+    Close,
+}
+
 /// Текущий экран приложения, запущенного через [`run`].
 pub(super) enum Screen {
     /// Главное меню: новая игра / управление / выход.
@@ -34,6 +55,16 @@ pub(super) enum Screen {
     Playing,
     /// Пауза поверх партии.
     Paused(Menu),
+    /// Экран экипировки поверх партии (открывается по `E`).
+    Equipment {
+        menu: Menu,
+        actions: Vec<EquipAction>,
+    },
+    /// Экран зелий поверх партии (открывается по `P`).
+    Potions {
+        menu: Menu,
+        actions: Vec<PotionAction>,
+    },
     /// Игра завершена: победа или поражение.
     GameOver(Dialog),
 }
@@ -64,6 +95,73 @@ fn pause_menu() -> Menu {
         .hint("↑↓ — выбор   Enter — ок   Esc — продолжить")
 }
 
+/// Собирает экран экипировки: меню действий и параллельный список действий.
+///
+/// Порядок пунктов: сначала снятие надетых предметов (в порядке слотов), затем
+/// надевание экипируемых предметов из инвентаря, в конце — «Закрыть». Индекс
+/// пункта в меню соответствует индексу в [`EquipAction`].
+fn equipment_screen(game: &Game) -> (Menu, Vec<EquipAction>) {
+    let mut actions: Vec<EquipAction> = Vec::new();
+    let mut labels: Vec<String> = Vec::new();
+
+    // Снятие надетого (в фиксированном порядке слотов).
+    for slot in EquipSlot::ALL {
+        if let Some(r) = game.equipment().worn(slot) {
+            actions.push(EquipAction::Unequip(slot));
+            labels.push(format!("Снять: {} [{}]", r.name, slot.title()));
+        }
+    }
+    // Надевание экипируемых предметов, лежащих в инвентаре.
+    for item in game.inventory().items() {
+        if let Some(recipe) = game.equip_recipe(&item.name) {
+            actions.push(EquipAction::Equip(item.name.clone()));
+            labels.push(format!(
+                "Надеть: {} (+{} атк, +{} защ, +{} HP)",
+                item.name, recipe.atk_bonus, recipe.def_bonus, recipe.hp_bonus
+            ));
+        }
+    }
+    // Закрытие экрана.
+    actions.push(EquipAction::Close);
+    labels.push("Закрыть".into());
+
+    let menu = Menu::new("Экипировка")
+        .items(labels)
+        .hint("↑↓ — выбор   Enter — ок   Esc — назад");
+    (menu, actions)
+}
+
+/// Есть ли на экране экипировки с чем interact'иться: надетый предмет или
+/// экипируемый предмет в инвентаре. Если нет — открывать экран незачем.
+fn has_equipment_options(game: &Game) -> bool {
+    !game.equipment().is_empty()
+        || game
+            .inventory()
+            .items()
+            .iter()
+            .any(|i| game.equip_recipe(&i.name).is_some())
+}
+
+/// Собирает экран зелий: меню лечебных стеков из инвентаря.
+///
+/// Каждый пункт — один лечебный стек: «Выпить: Potion (+5 HP) ×2». В конце —
+/// «Закрыть». Индекс пункта в меню соответствует индексу в [`PotionAction`].
+fn potion_screen(game: &Game) -> (Menu, Vec<PotionAction>) {
+    let mut actions: Vec<PotionAction> = Vec::new();
+    let mut labels: Vec<String> = Vec::new();
+    for (name, heal, count) in game.healable_stacks() {
+        actions.push(PotionAction::Drink(name.clone()));
+        labels.push(format!("Выпить: {} (+{} HP) ×{}", name, heal, count));
+    }
+    actions.push(PotionAction::Close);
+    labels.push("Закрыть".into());
+
+    let menu = Menu::new("Зелья")
+        .items(labels)
+        .hint("↑↓ — выбор   Enter — выпить   Esc — назад");
+    (menu, actions)
+}
+
 /// Диалог справки по управлению.
 fn help_dialog() -> Dialog {
     Dialog::new("Управление")
@@ -71,6 +169,8 @@ fn help_dialog() -> Dialog {
         .line("  (толчок в монстра = удар)")
         .line(". или 5 — пропустить ход")
         .line("Esc или q — пауза / меню")
+        .line("E — экипировка (надеть/снять предметы)")
+        .line("P — зелья (выпить лечебный предмет)")
         .line("Enter или пробел — подтвердить выбор")
         .line("1..9 — быстрый выбор пункта меню")
         .line("M — включить/выключить звук")
@@ -230,6 +330,20 @@ pub(super) fn advance_with_size(
                 // Громкость эффектов вверх (шаг 5%).
                 let v = sound::set_volume(sound::volume() + 0.05);
                 game.say(format!("Громкость эффектов: {}%.", (v * 100.0).round() as u32));
+            } else if matches!(input, Input::Char('e' | 'E' | 'у' | 'У')) {
+                // E — экран экипировки: надеть/снять предметы. Открывается,
+                // только если есть что надевать или уже что-то надето.
+                if has_equipment_options(game) {
+                    let (menu, actions) = equipment_screen(game);
+                    *screen = Screen::Equipment { menu, actions };
+                }
+            } else if matches!(input, Input::Char('p' | 'P' | 'з' | 'З')) {
+                // P — экран зелий: выпить лечебный предмет из инвентаря.
+                // Открывается, только если в инвентаре есть что пить.
+                if !game.healable_stacks().is_empty() {
+                    let (menu, actions) = potion_screen(game);
+                    *screen = Screen::Potions { menu, actions };
+                }
             } else if matches!(input, Input::Back | Input::Quit) {
                 // Esc/q во время партии открывают паузу, а не выходят сразу.
                 *screen = Screen::Paused(pause_menu());
@@ -263,6 +377,68 @@ pub(super) fn advance_with_size(
                     };
                 }
                 MenuResult::Selected(_) => *screen = Screen::MainMenu(main_menu()),
+                MenuResult::None => {}
+            }
+        }
+
+        // --- Экипировка ---
+        Screen::Equipment { menu, actions } => {
+            let before = menu.selected;
+            let result = menu.handle_input(input);
+            menu_feedback(before, menu.selected, &result);
+            match result {
+                MenuResult::Selected(i) => {
+                    // Копируем действие, чтобы освободить заимствование списка
+                    // и поменять состояние игры, не задевая экран.
+                    let action = actions.get(i).cloned();
+                    match action {
+                        Some(EquipAction::Unequip(slot)) => {
+                            game.unequip_slot(slot);
+                            let (m, a) = equipment_screen(game);
+                            *screen = Screen::Equipment { menu: m, actions: a };
+                        }
+                        Some(EquipAction::Equip(name)) => {
+                            game.equip_item(&name);
+                            let (m, a) = equipment_screen(game);
+                            *screen = Screen::Equipment { menu: m, actions: a };
+                        }
+                        // «Закрыть» или unexpected — вернуться к партии.
+                        _ => *screen = Screen::Playing,
+                    }
+                }
+                MenuResult::Cancelled => *screen = Screen::Playing,
+                MenuResult::None => {}
+            }
+        }
+
+        // --- Зелья ---
+        Screen::Potions { menu, actions } => {
+            let before = menu.selected;
+            let result = menu.handle_input(input);
+            menu_feedback(before, menu.selected, &result);
+            match result {
+                MenuResult::Selected(i) => {
+                    let action = actions.get(i).cloned();
+                    match action {
+                        Some(PotionAction::Drink(name)) => {
+                            game.drink_potion(&name);
+                            // Звук выпитого зелья (или отказа) — из очереди игры.
+                            for sfx in game.drain_sfx() {
+                                sound::play(sfx);
+                            }
+                            if game.healable_stacks().is_empty() {
+                                // Больше нечего пить — закрываем экран.
+                                *screen = Screen::Playing;
+                            } else {
+                                let (m, a) = potion_screen(game);
+                                *screen = Screen::Potions { menu: m, actions: a };
+                            }
+                        }
+                        // «Закрыть» или unexpected — вернуться к партии.
+                        _ => *screen = Screen::Playing,
+                    }
+                }
+                MenuResult::Cancelled => *screen = Screen::Playing,
                 MenuResult::None => {}
             }
         }
@@ -442,6 +618,8 @@ pub(super) fn build_app_screen_with(
             None => game.build_screen(),
         },
         Screen::Paused(menu) => build_game_with_menu(game, menu, term),
+        Screen::Equipment { menu, .. } => build_game_with_menu(game, menu, term),
+        Screen::Potions { menu, .. } => build_game_with_menu(game, menu, term),
         Screen::GameOver(dialog) => build_game_with_dialog(game, dialog, term),
     }
 }

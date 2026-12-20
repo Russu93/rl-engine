@@ -32,14 +32,15 @@ const PAGES = [
       <tr><td>Зависимости</td><td><code>crossterm</code> (raw-режим и клавиши) + <code>mlua</code> (встроенный Lua 5.4)</td></tr>
       <tr><td>Рендер</td><td>собственный ANSI truecolor-слой (<code>ScreenBuffer</code>)</td></tr>
       <tr><td>Формат описания игры</td><td><code>.rgl</code> — построчные директивы</td></tr>
-      <tr><td>Формат ресурсов</td><td><code>.rlpack</code> — бинарный архив (магия <code>RLPK</code>, версия 3)</td></tr>
+      <tr><td>Формат ресурсов</td><td><code>.rlpack</code> — бинарный архив (магия <code>RLPK</code>, версия 5)</td></tr>
       <tr><td>Компилятор</td><td><code>rlc</code> — new / build / pack / run / check</td></tr>
       <tr><td>Лаунчер</td><td><code>rl-launcher</code> — ОС и зависимости, установка, обновления, запуск игр</td></tr>
       <tr><td>Интерфейс</td><td>адаптивный под размер терминала: меню, пауза, справка с прокруткой, диалоги, HUD, темы (модуль <code>ui</code>)</td></tr>
       <tr><td>Инвентарь</td><td>10 слотов, одинаковые предметы в стеках, при полном инвентаре предмет остаётся на карте</td></tr>
+      <tr><td>Экипировка и зелья</td><td>три слота (оружие/броня/аксессуар) с бонусами, лечебные предметы (<code>heal N</code>); экраны по <code>E</code> и <code>P</code></td></tr>
       <tr><td>Звук</td><td>процедурные 8-bit эффекты без зависимостей, раздельные громкости (модуль <code>sound</code>)</td></tr>
       <tr><td>Скрипты</td><td>игровая логика на Lua 5.4 во встроенной VM с песочницей (модуль <code>script</code>)</td></tr>
-      <tr><td>Тесты</td><td><code>cargo test</code> — парсер, pack, логика, инвентарь, скрипты, рендер, адаптивность, headless-симуляция</td></tr>
+      <tr><td>Тесты</td><td><code>cargo test</code> — парсер, pack, логика, инвентарь, экипировка, зелья, скрипты, рендер, адаптивность, headless-симуляция</td></tr>
       <tr><td>Лицензия</td><td>PolyForm Noncommercial 1.0.0</td></tr>
     </table></div>
 
@@ -89,11 +90,11 @@ const PAGES = [
 
     <div class="callout gold">
       <div class="callout-icon">🆕</div>
-      <p><strong>Что нового в v0.4.</strong> Инвентарь игрока (10 слотов,
-      стеки по имени предмета) и адаптивный интерфейс: HUD прижат к низу окна,
-      полосы тянутся под ширину, камера следует за героем, а изменение размера
-      терминала не тратит ход. Плюс большая игра-пример <code>hollow_depths</code>
-      и эталон гайда <code>bone_king</code>. Подробности — в
+      <p><strong>Что нового в v0.5.</strong> Экипировка (три слота с бонусами,
+      экран по <code>E</code>) и лечебные зелья (<code>heal N</code>, экран по
+      <code>P</code>): надевание и глоток не тратят ход. Формат <code>.rlpack</code>
+      обновлён до v5 (старые версии читаются), добавлен пример
+      <code>examples/equip_demo.rgl</code>. Подробности — в
       <a href="#/changelog">Летописи</a>.</p>
     </div>
 
@@ -148,7 +149,7 @@ cargo build --release
   `
 },
 
-/* ─────────────────────────── БЫСТРЫЙ СТАРТ ─────────────────────────── */
+/* ─────────────────────────── ЗАЛ ВХОДА ─────────────────────────── */
 {
   id: "getting-started",
   icon: "🚪",
@@ -237,10 +238,11 @@ cargo build --release
 
     <h2>➡️ Куда дальше</h2>
 
-    <ul><li><a href="#/first-project-guide">🗺 Первый квест</a> — своя игра с нуля на всех новых возможностях.</li><li><a href="#/rgl-language">📜 Кодекс подземелий</a> — синтаксис <code>.rgl</code> во всех деталях.</li><li><a href="#/scripting">🔮 Книга заклинаний</a> — Lua-скрипты: события и API мира.</li><li><code>🎁 Примеры</code> — от <code>tiny_dungeon</code> до <code>hollow_depths</code>.</li></ul>`
-},
+    <ul><li><a href="#/first-project-guide">🗺 Первый квест</a> — своя игра с нуля на всех новых возможностях.</li><li><a href="#/rgl-language">📜 Кодекс подземелий</a> — синтаксис <code>.rgl</code> во всех деталях.</li><li><a href="#/scripting">🔮 Книга заклинаний</a> — Lua-скрипты: события и API мира.</li><li>🎁 Примеры — от <code>tiny_dungeon</code> до <code>hollow_depths</code>.</li></ul>
+  `
+}
 
-/* ─────────────────────────── ЯЗЫК .RGL ─────────────────────────── */
+/* ─────────────────────────── КОДЕКС ПОДЗЕМЕЛИЙ ─────────────────────────── */
 {
   id: "rgl-language",
   icon: "📜",
@@ -383,13 +385,16 @@ tile gold    $  gold       walk see</code></pre></div>
 
     <h2>👤 Сущности: <code>entity</code></h2>
 
-    <div class="code-block"><div class="code-head"><span>text</span><button class="code-copy">копировать</button></div><pre><code>entity &lt;тайл&gt; &lt;имя&gt; &lt;x&gt; &lt;y&gt; [hp N] [max_hp N] [atk N] [def N] [player] [item] [hostile]</code></pre></div>
+    <div class="code-block"><div class="code-head"><span>text</span><button class="code-copy">копировать</button></div><pre><code>entity &lt;тайл&gt; &lt;имя&gt; &lt;x&gt; &lt;y&gt; [hp N] [max_hp N] [atk N] [def N] [player] [item] [hostile]
+       [heal N] [equip slot &lt;weapon|armor|trinket&gt;]</code></pre></div>
 
-    <ul><li><code>&lt;тайл&gt;</code> — имя тайла (или его числовой индекс) — задаёт символ и цвет;</li><li><code>&lt;имя&gt;</code> — отображаемое имя в игровом журнале;</li><li><code>&lt;x&gt; &lt;y&gt;</code> — координаты (0-based);</li><li><code>hp N</code> — здоровье (равно <code>max_hp</code>, если <code>max_hp</code> не задан);</li><li><code>max_hp N</code> — максимум здоровья;</li><li><code>atk N</code> — сила атаки;</li><li><code>def N</code> — защита (вычитается из входящего урона, минимум 1);</li><li><code>player</code> — игровой персонаж (<strong>ровно один</strong> на карту);</li><li><code>item</code> — подбираемый предмет: при наступании героя попадает в <strong>инвентарь</strong> (10 слотов, одинаковые имена складываются в стеки). Если все слоты заняты, предмет остаётся на карте — см. <a href="#/runtime-api">Гримуар рантайма</a>;</li><li><code>hostile</code> — враг: идёт к герою в обход стен и бьёт вблизи.</li></ul>
+    <ul><li><code>&lt;тайл&gt;</code> — имя тайла (или его числовой индекс) — задаёт символ и цвет;</li><li><code>&lt;имя&gt;</code> — отображаемое имя в игровом журнале;</li><li><code>&lt;x&gt; &lt;y&gt;</code> — координаты (0-based);</li><li><code>hp N</code> — здоровье (равно <code>max_hp</code>, если <code>max_hp</code> не задан);</li><li><code>max_hp N</code> — максимум здоровья;</li><li><code>atk N</code> — сила атаки;</li><li><code>def N</code> — защита (вычитается из входящего урона, минимум 1);</li><li><code>player</code> — игровой персонаж (<strong>ровно один</strong> на карту);</li><li><code>item</code> — подбираемый предмет: при наступании героя попадает в <strong>инвентарь</strong> (10 слотов, одинаковые имена складываются в стеки). Если все слоты заняты, предмет остаётся на карте — см. <a href="#/runtime-api">Гримуар рантайма</a>;</li><li><code>hostile</code> — враг: идёт к герою в обход стен и бьёт вблизи;</li><li><code>heal N</code> — лечебный предмет (только вместе с <code>item</code>): при употреблении восстанавливает <code>N</code> HP; экран зелий открывается по <code>P</code>;</li><li><code>equip slot &lt;weapon|armor|trinket&gt;</code> — экипируемый предмет: надеть можно клавишей <code>E</code>. У такого предмета <code>atk</code>/<code>def</code>/<code>hp</code> — это <strong>бонусы</strong> к характеристикам героя, а не его собственные (экран экипировки — <code>E</code>).</li></ul>
 
     <div class="code-block"><div class="code-head"><span>text</span><button class="code-copy">копировать</button></div><pre><code>entity hero   Hero   3 2   hp 14 atk 4 def 1 player
 entity goblin Goblin 24 2  hp 4  atk 2 def 0 hostile
-entity gold   Gold   21 3  item</code></pre></div>
+entity gold   Gold   21 3  item
+entity potion Potion 19 5  item heal 5
+entity sword  Sword  12 3  item equip slot weapon atk 2</code></pre></div>
 
     <p>Идентификаторы сущностей присваиваются по порядку (1, 2, 3, …); игрок находится по <code>GameDef.player_id</code>.</p>
 
@@ -443,6 +448,7 @@ entity gold  Gold  17 2 item</code></pre></div>
 <tr><th>Пример</th><th>Что показывает</th></tr>
 <tr><td><code>examples/tiny_dungeon.rgl</code></td><td>минимальная игра на <code>collect</code></td></tr>
 <tr><td><code>examples/inventory_demo.rgl</code></td><td>стеки и лимит слотов инвентаря</td></tr>
+<tr><td><code>examples/equip_demo.rgl</code></td><td>экипировка (<code>E</code>) и зелья (<code>P</code>)</td></tr>
 <tr><td><code>examples/script_demo.rgl</code></td><td>Lua: подземелье мстит за золото</td></tr>
 <tr><td><code>examples/ashen_crypt.rgl</code></td><td><code>theme inferno</code>, поверхности, все 12 событий Lua</td></tr>
 <tr><td><code>examples/hollow_depths.rgl</code></td><td>большая игра: 5 зон, 27 предметов, 22 врага, босс</td></tr>
@@ -462,6 +468,11 @@ entity gold  Gold  17 2 item</code></pre></div>
 <tr><td><code>tile: unknown flag '...'</code></td><td>опечатка во флаге тайла</td></tr>
 <tr><td><code>entity: unknown tile '...'</code></td><td>тайл с таким именем не объявлен</td></tr>
 <tr><td><code>entity: unknown flag '...'</code></td><td>опечатка во флаге сущности</td></tr>
+<tr><td><code>entity: 'heal' requires the 'item' flag</code></td><td><code>heal N</code> без <code>item</code></td></tr>
+<tr><td><code>entity: heal must not be negative</code></td><td><code>heal</code> с отрицательным числом</td></tr>
+<tr><td><code>entity: equip requires 'slot &lt;weapon|armor|trinket&gt;'</code></td><td><code>equip</code> без слота</td></tr>
+<tr><td><code>entity: 'slot' requires the 'equip' flag</code></td><td><code>slot</code> без <code>equip</code></td></tr>
+<tr><td><code>entity: unknown slot '...'</code></td><td>неизвестный слот (только <code>weapon</code>/<code>armor</code>/<code>trinket</code>)</td></tr>
 <tr><td><code>unterminated map block</code></td><td>не хватает <code>}</code> у блока <code>map</code></td></tr>
 <tr><td><code>expected: script "&lt;file.lua&gt;"</code></td><td>после <code>script</code> нет имени файла</td></tr>
 <tr><td><code>only one 'script' directive allowed</code></td><td>в файле две директивы <code>script</code></td></tr>
@@ -470,10 +481,11 @@ entity gold  Gold  17 2 item</code></pre></div>
 
     <h2>➡️ Куда дальше</h2>
 
-    <ul><li><a href="#/scripting">🔮 Книга заклинаний</a> — Lua-скрипты: события, <code>world</code>, API.</li><li><a href="#/runtime-api">🧙 Гримуар рантайма</a> — как читать <code>.rgl</code> из Rust-кода.</li><li><a href="#/first-project-guide">🗺 Первый квест</a> — пошаговая сборка своей игры.</li></ul>`
-},
+    <ul><li><a href="#/scripting">🔮 Книга заклинаний</a> — Lua-скрипты: события, <code>world</code>, API.</li><li><a href="#/runtime-api">🧙 Гримуар рантайма</a> — как читать <code>.rgl</code> из Rust-кода.</li><li><a href="#/first-project-guide">🗺 Первый квест</a> — пошаговая сборка своей игры.</li></ul>
+  `
+}
 
-/* ─────────────────────────── API РАНТАЙМА ─────────────────────────── */
+/* ─────────────────────────── ГРИМУАР РАНТАЙМА ─────────────────────────── */
 {
   id: "runtime-api",
   icon: "🧙",
@@ -494,6 +506,7 @@ entity gold  Gold  17 2 item</code></pre></div>
     GameMap,                                 // сетка подземелья
     Ai, Entity,                              // сущности и поведение
     Inventory, Item,                         // инвентарь игрока
+    EquipSlot, EquipRecipe, Equipment,       // экипировка героя
     Input, ScreenBuffer,                     // ввод и буфер экрана
     draw_frame, Align, Dialog, DialogResult, // UI: рамки, диалоги
     FrameStyle, KeyHints, Label, Menu,       // UI: меню, лейблы
@@ -501,7 +514,7 @@ entity gold  Gold  17 2 item</code></pre></div>
     Theme, Sfx, version,                     // UI: темы, звук, версия
 };</code></pre></div>
 
-    <p>Модули: <code>tile</code>, <code>map</code>, <code>entity</code>, <code>fov</code>, <code>term</code>, <code>ui</code>, <code>game</code>, <code>sound</code>, <code>script</code>, <code>pack</code>, <code>inventory</code>, <code>rlc</code>, <code>launcher</code>. Устройство слоёв — в <a href="#/architecture">Чердаках башни</a>.</p>
+    <p>Модули: <code>tile</code>, <code>map</code>, <code>entity</code>, <code>fov</code>, <code>term</code>, <code>ui</code>, <code>game</code>, <code>sound</code>, <code>script</code>, <code>pack</code>, <code>inventory</code>, <code>equipment</code>, <code>rlc</code>, <code>launcher</code>. Устройство слоёв — в <a href="#/architecture">Чердаках башни</a>.</p>
 
     <h2>🗺 <code>GameDef</code> — статическое описание игры</h2>
 
@@ -520,6 +533,7 @@ entity gold  Gold  17 2 item</code></pre></div>
 <tr><td><code>intro</code></td><td><code>Vec&lt;String&gt;</code></td><td>стартовые строки журнала</td></tr>
 <tr><td><code>script</code></td><td><code>Option&lt;String&gt;</code></td><td>исходник Lua-скрипта (директива <code>script</code>)</td></tr>
 <tr><td><code>theme</code></td><td><code>ui::Theme</code></td><td>цветовая тема интерфейса (<code>Theme</code> — в <a href="#/ui-toolkit">Мастерской</a>)</td></tr>
+<tr><td><code>equip</code></td><td><code>Vec&lt;EquipRecipe&gt;</code></td><td>рецепты экипируемых предметов (флаги <code>equip slot …</code>)</td></tr>
 </table></div>
 
     <h2>🧱 <code>TileDef</code>, <code>Surface</code>, <code>Color</code></h2>
@@ -560,6 +574,7 @@ entity gold  Gold  17 2 item</code></pre></div>
 <tr><td><code>attack</code>, <code>defense</code></td><td><code>i32</code></td><td>сила атаки и защита</td></tr>
 <tr><td><code>name</code></td><td><code>String</code></td><td>имя в журнале</td></tr>
 <tr><td><code>is_player</code>, <code>is_item</code></td><td><code>bool</code></td><td>роли сущности</td></tr>
+<tr><td><code>heal</code></td><td><code>i32</code></td><td>сколько HP лечит предмет при употреблении (0 — не лечебный; флаг <code>heal N</code>)</td></tr>
 <tr><td><code>ai</code></td><td><code>Ai</code></td><td><code>Static</code> (предметы, декор) или <code>Hostile</code> (враг)</td></tr>
 </table></div>
 
@@ -591,7 +606,33 @@ pub struct Inventory { /* ... */ }</code></pre></div>
 
     <ul><li>подбор (<code>is_item</code>) наступанием кладёт предмет в инвентарь; одинаковые <strong>имена</strong> складываются в один стек (<code>Gold</code> ×2 — один слот);</li><li>при полном инвентаре предмет остаётся на карте, в журнале — «Инвентарь полон: «…» не подобрать.», событие <code>on_pickup</code> не срабатывает;</li><li>при успехе — «Подобрано: «…» (в инвентаре: N).», звук <code>Pickup</code>, <code>on_pickup</code>;</li><li><code>Game::inventory()</code> даёт <code>&amp;Inventory</code> только для чтения.</li></ul>
 
-    <div class="callout blood"><div class="callout-icon">⚠️</div><p>Экран инвентаря, использование предметов и доступ к инвентарю из Lua пока не реализованы — это следующие пункты волны 2. Сейчас подобранное видно по журналу и через <code>Game::inventory()</code>.</p></div>
+    <h2>🛡 Экипировка и зелья</h2>
+
+    <p>Рантайм-состояние партии (<code>src/equipment.rs</code>, <code>src/game/state.rs</code>): надетые предметы и выпитые зелья в <code>.rlpack</code> не сериализуются.</p>
+
+    <div class="code-block"><div class="code-head"><span>rust</span><button class="code-copy">копировать</button></div><pre><code>pub enum EquipSlot { Weapon, Armor, Trinket }          // три фиксированных слота
+pub struct EquipRecipe { pub name: String, pub tile: u16, pub slot: EquipSlot,
+                         pub atk_bonus: i32, pub def_bonus: i32, pub hp_bonus: i32 }
+pub struct Equipment { /* worn: [Option&lt;EquipRecipe&gt;; 3] */ }</code></pre></div>
+
+    <p>Рецепт привязан к <strong>имени</strong> предмета: надеть можно любой предмет с этим именем из инвентаря. В <code>.rgl</code> предмет становится экипируемым флагами <code>equip slot &lt;weapon|armor|trinket&gt;</code>; у него <code>atk</code>/<code>def</code>/<code>hp</code> — это бонусы рецепта, а не характеристики сущности.</p>
+
+    <div class="table-wrap"><table>
+<tr><th>Метод <code>Game</code></th><th>Смысл</th></tr>
+<tr><td><code>game.equipment()</code></td><td>надетые предметы (<code>&amp;Equipment</code>)</td></tr>
+<tr><td><code>game.equip_recipe(name)</code></td><td>рецепт экипируемого предмета по имени (<code>Option&lt;&amp;EquipRecipe&gt;</code>)</td></tr>
+<tr><td><code>game.equip_item(name) -&gt; bool</code></td><td>надеть предмет из инвентаря; старый из слота возвращается</td></tr>
+<tr><td><code>game.unequip_slot(slot) -&gt; bool</code></td><td>снять надетое, вернув предмет в инвентарь</td></tr>
+<tr><td><code>game.heal_amount(name) -&gt; i32</code></td><td>сколько HP лечит предмет (<code>0</code> — не лечебный)</td></tr>
+<tr><td><code>game.healable_stacks() -&gt; Vec&lt;(String, i32, u32)&gt;</code></td><td>лечебные стеки: имя, лечение, количество</td></tr>
+<tr><td><code>game.drink_potion(name) -&gt; bool</code></td><td>выпить: +HP (не выше максимума), −1 из стека</td></tr>
+</table></div>
+
+    <p>Как это работает в партии:</p>
+
+    <ul><li>надевание/снятие <strong>не тратят ход</strong> (клавиши <code>E</code> и <code>P</code> обрабатываются экранным слоем); при замене в слоте старый предмет возвращается в инвентарь, а его бонусы снимаются;</li><li><code>heal N</code> имеет смысл только у предметов (<code>item</code>): зелье лечит, но при полном здоровье не тратится; звук глотка — <code>Spell</code>;</li><li>бонусы <code>hp_bonus</code> при надевании сразу добавляются к текущему HP, при снятии HP не превышает уменьшившийся максимум.</li></ul>
+
+    <div class="callout blood"><div class="callout-icon">⚠️</div><p>Экран инвентаря (просмотр всех предметов) и доступ к инвентарю из Lua пока не реализованы — это следующие пункты волны 2. Сейчас подобранное видно по журналу и через <code>Game::inventory()</code>.</p></div>
 
     <h2>🎮 <code>Game</code> — состояние и цикл партии</h2>
 
@@ -605,6 +646,7 @@ pub struct Inventory { /* ... */ }</code></pre></div>
 <tr><td><code>game.over</code> / <code>game.won</code></td><td>игра завершена / победой</td></tr>
 <tr><td><code>game.player()</code></td><td>ссылка на сущность игрока</td></tr>
 <tr><td><code>game.inventory()</code></td><td>инвентарь игрока (<code>&amp;Inventory</code>)</td></tr>
+<tr><td><code>game.equipment()</code></td><td>экипировка игрока (<code>&amp;Equipment</code>)</td></tr>
 <tr><td><code>game.step(input)</code></td><td>один полный ход (игрок → монстры → обзор → итог)</td></tr>
 <tr><td><code>game.on_key(input)</code></td><td>хук ввода: породить событие скрипта <code>on_key</code></td></tr>
 <tr><td><code>game.drain_sfx()</code></td><td>забрать и очистить очередь звуков шага</td></tr>
@@ -680,7 +722,7 @@ script.take_commands() -&gt; Vec&lt;Command&gt;  // забрать очеред�
 <tr><td><code>pack::unpack(&amp;bytes) -&gt; Result&lt;GameDef, String&gt;</code></td><td>десериализовать обратно</td></tr>
 </table></div>
 
-    <p>Текущий формат — версия 3 (скрипт, тема, поверхности тайлов). Подробная раскладка полей и правила совместимости версий — в <a href="#/architecture">Чердаках башни</a>.</p>
+    <p>Текущий формат — версия 5 (скрипт, тема, поверхности тайлов, экипировка, лечение предметов). Подробная раскладка полей и правила совместимости версий — в <a href="#/architecture">Чердаках башни</a>.</p>
 
     <h2>👁 <code>fov</code> — обзор</h2>
 
@@ -719,10 +761,11 @@ assert_eq!((buf.width, buf.height), (80, 24));</code></pre></div>
 
     <h2>➡️ Куда дальше</h2>
 
-    <ul><li><a href="#/scripting">🔮 Книга заклинаний</a> — Lua-скрипты: события и API мира.</li><li><a href="#/ui-toolkit">🛠 Мастерская интерфейсов</a> — UI-виджеты с примерами.</li><li><a href="#/architecture">🏰 Чердаки башни</a> — как всё устроено внутри.</li></ul>`
-},
+    <ul><li><a href="#/scripting">🔮 Книга заклинаний</a> — Lua-скрипты: события и API мира.</li><li><a href="#/ui-toolkit">🛠 Мастерская интерфейсов</a> — UI-виджеты с примерами.</li><li><a href="#/architecture">🏰 Чердаки башни</a> — как всё устроено внутри.</li></ul>
+  `
+}
 
-/* ─────────────────────────── КНИГА ЗАКЛИНАНИЙ (LUA) ─────────────────────────── */
+/* ─────────────────────────── КНИГА ЗАКЛИНАНИЙ ─────────────────────────── */
 {
   id: "scripting",
   icon: "🔮",
@@ -809,7 +852,7 @@ on_end (если партия окончена)  ──►  on_turn (в конц
 
     <p>Буквенные команды (заклинания, подсказки, инвентарь) удобно вешать именно на <code>on_key</code> с префиксом <code>char:</code> — такие клавиши не двигают героя и не тратят ход, поэтому обработчик может безопасно менять состояние скрипта.</p>
 
-    <div class="callout gold"><div class="callout-icon">🎒</div><p><strong>Подбор и инвентарь.</strong> Успешный подбор сначала кладёт предмет в инвентарь игрока (10 слотов, одинаковые имена — в один стек), и только потом стреляет <code>on_pickup</code>. Если инвентарь полон, предмет остаётся на карте и <code>on_pickup</code> не вызывается. Доступа к инвентарю из Lua пока нет — скрипт видит только факт подбора (<code>имя</code>, <code>x</code>, <code>y</code>); API инвентаря для скриптов — в планах волны 2. Подробности — <a href="#/runtime-api">Гримуар рантайма</a>.</p></div>
+    <div class="callout gold"><div class="callout-icon">🎒</div><p><strong>Подбор и инвентарь.</strong> Успешный подбор сначала кладёт предмет в инвентарь игрока (10 слотов, одинаковые имена — в один стек), и только потом стреляет <code>on_pickup</code>. Если инвентарь полон, предмет остаётся на карте и <code>on_pickup</code> не вызывается. Доступа к инвентарю, экипировке и зельям из Lua пока нет — скрипт видит только факт подбора (<code>имя</code>, <code>x</code>, <code>y</code>); API инвентаря для скриптов — в планах волны 2. Подробности — <a href="#/runtime-api">Гримуар рантайма</a>.</p></div>
 
     <h2>🌍 Таблица <code>world</code></h2>
 
@@ -1004,10 +1047,11 @@ end</code></pre></div>
 
     <h2>➡️ Куда дальше</h2>
 
-    <ul><li><a href="#/rgl-language">📜 Кодекс подземелий</a> — директива <code>script</code> и весь <code>.rgl</code>.</li><li><a href="#/runtime-api">🧙 Гримуар рантайма</a> — <code>GameDef.script</code>, headless-симуляции.</li><li><a href="#/first-project-guide">🗺 Первый квест</a> — своя игра с нуля.</li></ul>`
-},
+    <ul><li><a href="#/rgl-language">📜 Кодекс подземелий</a> — директива <code>script</code> и весь <code>.rgl</code>.</li><li><a href="#/runtime-api">🧙 Гримуар рантайма</a> — <code>GameDef.script</code>, headless-симуляции.</li><li><a href="#/first-project-guide">🗺 Первый квест</a> — своя игра с нуля.</li></ul>
+  `
+}
 
-/* ─────────────────────────── UI-ИНСТРУМЕНТЫ ─────────────────────────── */
+/* ─────────────────────────── МАСТЕРСКАЯ ИНТЕРФЕЙСОВ ─────────────────────────── */
 {
   id: "ui-toolkit",
   icon: "🛠",
@@ -1264,10 +1308,11 @@ KeyHints::new().add("Esc", "пауза").render(&amp;mut buf, parts[2].inner(1))
 
     <h2>➡️ Куда дальше</h2>
 
-    <ul><li><a href="#/first-project-guide">🗺 Первый квест</a> — свой интерфейс в своей игре.</li><li><a href="#/architecture">🏰 Чердаки башни</a> — как устроены <code>ScreenBuffer</code> и рендер.</li></ul>`
-},
+    <ul><li><a href="#/first-project-guide">🗺 Первый квест</a> — свой интерфейс в своей игре.</li><li><a href="#/architecture">🏰 Чердаки башни</a> — как устроены <code>ScreenBuffer</code> и рендер.</li></ul>
+  `
+}
 
-/* ─────────────────────────── АРХИТЕКТУРА ─────────────────────────── */
+/* ─────────────────────────── ЧЕРДАКИ БАШНИ ─────────────────────────── */
 {
   id: "architecture",
   icon: "🏰",
@@ -1290,6 +1335,7 @@ KeyHints::new().add("Esc", "пауза").render(&amp;mut buf, parts[2].inner(1))
 ├── examples/
 │   ├── tiny_dungeon.rgl       # простой пример игры
 │   ├── inventory_demo.rgl     # инвентарь: стеки и лимит слотов
+│   ├── equip_demo.rgl         # экипировка и зелья против скелетов
 │   ├── script_demo.rgl/.lua   # пример игры со скриптом
 │   ├── ashen_crypt.rgl/.lua   # демо: темы, поверхности, все события
 │   └── hollow_depths.rgl/.lua # большая игра: 5 зон, босс, Lua-логика
@@ -1299,6 +1345,7 @@ KeyHints::new().add("Esc", "пауза").render(&amp;mut buf, parts[2].inner(1))
 │   ├── map.rs                 # GameMap (сетка тайлов)
 │   ├── entity.rs              # Entity, Ai
 │   ├── inventory.rs           # Inventory, Item: слоты и стеки
+│   ├── equipment.rs           # EquipSlot, EquipRecipe, Equipment
 │   ├── fov.rs                 # обзор (Брезенхэм, line-of-sight)
 │   ├── term.rs                # рендер (ANSI truecolor), ввод, размер окна
 │   ├── pack.rs                # бинарный формат .rlpack
@@ -1311,7 +1358,7 @@ KeyHints::new().add("Esc", "пауза").render(&amp;mut buf, parts[2].inner(1))
 │   │   └── tests.rs           # тесты виджетов и тем
 │   ├── game/
 │   │   ├── mod.rs             # реэкспорты модуля game
-│   │   ├── state.rs           # GameDef, Game: шаг, бой, инвентарь, скрипты
+│   │   ├── state.rs           # GameDef, Game: шаг, бой, инвентарь, экипировка, зелья
 │   │   ├── app.rs             # экранное приложение (меню → игра → пауза)
 │   │   ├── screen.rs          # игровой экран и HUD под размер терминала
 │   │   ├── sim.rs             # headless-симуляция (simulate, SimReport)
@@ -1350,6 +1397,7 @@ KeyHints::new().add("Esc", "пауза").render(&amp;mut buf, parts[2].inner(1))
 <tr><td>Данные мира</td><td><code>tile</code>, <code>map</code>, <code>entity</code></td><td>что такое тайл, карта и сущность</td></tr>
 <tr><td>Правила</td><td><code>fov</code>, <code>game</code></td><td>обзор, ходы, бой, победа/поражение</td></tr>
 <tr><td>Предметы</td><td><code>inventory</code></td><td>инвентарь игрока: слоты, стеки, лимит</td></tr>
+<tr><td>Экипировка</td><td><code>equipment</code></td><td>надетые предметы и их бонусы к характеристикам</td></tr>
 <tr><td>Скриптинг</td><td><code>script</code></td><td>Lua 5.4 VM: события, <code>world</code>-API, команды от скрипта</td></tr>
 <tr><td>Представление</td><td><code>term</code>, <code>ui</code></td><td>буфер экрана, ANSI-рендер, ввод, виджеты</td></tr>
 <tr><td>Звук</td><td><code>sound</code></td><td>процедурные 8-bit эффекты (WAV-синтез + системный плеер)</td></tr>
@@ -1357,7 +1405,7 @@ KeyHints::new().add("Esc", "пауза").render(&amp;mut buf, parts[2].inner(1))
 <tr><td>Тулчейн</td><td><code>rlc</code>, <code>launcher</code></td><td><code>.rgl</code> → <code>.rlpack</code> → бинарник; ОС, установка, обновления</td></tr>
 </table></div>
 
-    <p>Ключевое разделение: <strong><code>Game</code> (логика) не знает о терминале</strong>. Он умеет только <code>step(Input)</code> и <code>build_screen_with(w, h) -&gt; ScreenBuffer</code>. Всё, что касается raw-режима, размера окна и клавиш, живёт в <code>term</code> и в обёртке <code>run</code>. Звук устроен аналогично: <code>Game</code> лишь складывает события шага в очередь (<code>drain_sfx</code>), а проигрыванием занимается экранный слой через <code>sound::play</code>. Инвентарь — простое рантайм-состояние <code>Game</code> (в <code>.rlpack</code> не пишется): <code>pickup_at</code> кладёт предмет в слоты, а при полном инвентаре оставляет его на карте.</p>
+    <p>Ключевое разделение: <strong><code>Game</code> (логика) не знает о терминале</strong>. Он умеет только <code>step(Input)</code> и <code>build_screen_with(w, h) -&gt; ScreenBuffer</code>. Всё, что касается raw-режима, размера окна и клавиш, живёт в <code>term</code> и в обёртке <code>run</code>. Звук устроен аналогично: <code>Game</code> лишь складывает события шага в очередь (<code>drain_sfx</code>), а проигрыванием занимается экранный слой через <code>sound::play</code>. Инвентарь и экипировка — простое рантайм-состояние <code>Game</code> (в <code>.rlpack</code> не пишется): <code>pickup_at</code> кладёт предмет в слоты, а при полном инвентаре оставляет его на карте; <code>equip_item</code>/<code>drink_potion</code> меняют надетые предметы и здоровье героя.</p>
 
     <h2>⚙️ Пайплайн <code>rlc build</code></h2>
 
@@ -1382,7 +1430,7 @@ KeyHints::new().add("Esc", "пауза").render(&amp;mut buf, parts[2].inner(1))
     <p>Компактное двоичное представление <code>GameDef</code> (без кода). Все целые — little-endian.</p>
 
     <div class="code-block"><div class="code-head"><span>text</span><button class="code-copy">копировать</button></div><pre><code>magic   "RLPK"            4 байта (сигнатура)
-version u16               версия формата (3)
+version u16               версия формата (5)
 name    u16 длина + utf8  название игры
 width   u16               ширина карты
 height  u16               высота карты
@@ -1393,15 +1441,17 @@ tiles   u16 количество, затем для каждого тайла:
 map     height*width значений u16 (id тайлов, row-major)
 entities u16 количество, затем для каждой сущности:
            tile u16, x i16, y i16, hp i32, max_hp i32,
-           attack i16, defense i16, flags u8, name u16+utf8
+           attack i16, defense i16, heal i16 (v5), flags u8, name u16+utf8
 player  u16               id сущности-игрока
 intro   u16 количество, затем строки u16+utf8
 script  u8 присутствие (0/1); при 1: u32 длина + utf8 исходника Lua (v2)
-theme   u16 длина + utf8 имя цветовой темы (v3)</code></pre></div>
+theme   u16 длина + utf8 имя цветовой темы (v3)
+equip   u16 количество, затем для каждого рецепта (v4):
+           name u16+utf8, slot u8, tile u16, atk_bonus i16, def_bonus i16, hp_bonus i16</code></pre></div>
 
     <p>Флаги тайла: бит 0 = <code>walkable</code>, бит 1 = <code>transparent</code>, биты 2–3 = поверхность (0 — камень, 1 — мягкая, 2 — влажная; v3). Флаги сущности: бит 0 = <code>player</code>, бит 1 = <code>item</code>, бит 2 = <code>hostile</code>.</p>
 
-    <p>Читатель принимает версии 1–3: пакеты v1 (без скрипта и темы) по-прежнему открываются, у них <code>script = None</code>, тема — <code>night</code>, поверхность — «камень».</p>
+    <p>Читатель принимает версии 1–5: пакеты v1 (без скрипта и темы) по-прежнему открываются, у них <code>script = None</code>, тема — <code>night</code>, поверхность — «камень», <code>equip</code> пустой, а <code>heal</code> равен 0.</p>
 
     <div class="callout blood"><div class="callout-icon">⚠️</div><p>При изменении формата увеличивайте <code>VERSION</code> в <code>src/pack.rs</code> — старые бинарники перестанут читаться новыми играми.</p></div>
 
@@ -1417,26 +1467,30 @@ theme   u16 длина + utf8 имя цветовой темы (v3)</code></pre>
 
     <div class="code-block"><div class="code-head"><span>text</span><button class="code-copy">копировать</button></div><pre><code>Game::build_screen() ──► ScreenBuffer ──► buffer_to_ansi() ──► stdout</code></pre></div>
 
-    <ul><li><code>ScreenBuffer</code> — сетка <code>Cell { ch, fg, bg, bold }</code>; заполняется целиком, затем сериализуется <strong>одним куском</strong>.</li><li><code>buffer_to_ansi</code> пишет ANSI truecolor-коды вручную: <code>\\x1b[38;2;r;g;bm</code> (символ), <code>\\x1b[48;2;r;g;bm</code> (фон), <code>\\x1b[1m</code>/<code>\\x1b[22m</code> (полужирный), сбросы <code>39</code>/<code>49</code>/<code>0</code>.</li><li><code>Terminal</code> переводит терминал в raw-режим и на альтернативный экран (<code>?1049h</code>), прячет курсор и восстанавливает всё при выходе (в том числе при панике — через <code>Drop</code>).</li></ul>
+    <ul><li><code>ScreenBuffer</code> — сетка <code>Cell { ch, fg, bg, bold }</code>; заполняется целиком, затем сериализуется <strong>одним куском</strong>.</li><li><code>buffer_to_ansi</code> пишет ANSI truecolor-коды вручную: <code>\x1b[38;2;r;g;bm</code> (символ), <code>\x1b[48;2;r;g;bm</code> (фон), <code>\x1b[1m</code>/<code>\x1b[22m</code> (полужирный), сбросы <code>39</code>/<code>49</code>/<code>0</code>.</li><li><code>Terminal</code> переводит терминал в raw-режим и на альтернативный экран (<code>?1049h</code>), прячет курсор и восстанавливает всё при выходе (в том числе при панике — через <code>Drop</code>).</li></ul>
 
     <p>Поскольку <code>build_screen</code> и <code>buffer_to_ansi</code> не требуют TTY, рендер полностью покрыт headless-тестами.</p>
 
     <h2>🎮 Экранная машина игрового цикла</h2>
 
-    <p><code>run()</code> — это конечный автомат из пяти экранов:</p>
+    <p><code>run()</code> — это конечный автомат из семи экранов:</p>
 
     <div class="code-block"><div class="code-head"><span>text</span><button class="code-copy">копировать</button></div><pre><code>MainMenu ──► Playing ──► GameOver
    ▲            │  ▲          │
    │            ▼  │          │
    └──────── Paused ◄── Esc   └── «В меню» / «Сыграть ещё»
    ▲            │
-   └── Help ◄───┘ (Управление)</code></pre></div>
+   └── Help ◄───┘ (Управление)
+   ▲            │
+   └─ Equipment / Potions ◄── E / P</code></pre></div>
 
     <div class="table-wrap"><table>
 <tr><th>Состояние</th><th>Что происходит</th></tr>
 <tr><td><code>MainMenu</code></td><td><code>Menu</code>: новая игра / управление / выход</td></tr>
-<tr><td><code>Playing</code></td><td><code>Game::step</code>; <code>Esc</code>/<code>q</code> → пауза; победа/смерть → <code>GameOver</code></td></tr>
+<tr><td><code>Playing</code></td><td><code>Game::step</code>; <code>Esc</code>/<code>q</code> → пауза; <code>E</code> → экипировка; <code>P</code> → зелья; победа/смерть → <code>GameOver</code></td></tr>
 <tr><td><code>Paused</code></td><td><code>Menu</code> поверх кадра: продолжить / заново / управление / выход</td></tr>
+<tr><td><code>Equipment</code></td><td><code>Menu</code> поверх кадра: снять надетое / надеть из инвентаря; ход не тратится</td></tr>
+<tr><td><code>Potions</code></td><td><code>Menu</code> поверх кадра: выпить лечебный предмет; ход не тратится</td></tr>
 <tr><td><code>Help</code></td><td><code>Dialog</code> со справкой; возврат в исходный экран</td></tr>
 <tr><td><code>GameOver</code></td><td><code>Dialog</code>: сыграть ещё / в меню</td></tr>
 </table></div>
@@ -1473,26 +1527,28 @@ theme   u16 длина + utf8 имя цветовой темы (v3)</code></pre>
 
     <div class="table-wrap"><table>
 <tr><th>Что покрыто</th><th>Где</th></tr>
-<tr><td>Парсер <code>.rgl</code> (включая темы и поверхности)</td><td><code>src/rlc/parser.rs</code> (модульные тесты)</td></tr>
-<tr><td>Roundtrip <code>.rlpack</code> (включая v3)</td><td><code>src/pack.rs</code></td></tr>
+<tr><td>Парсер <code>.rgl</code> (включая темы, поверхности, экипировку и зелья)</td><td><code>src/rlc/parser.rs</code> (модульные тесты)</td></tr>
+<tr><td>Roundtrip <code>.rlpack</code> (v3–v5 и старые пакеты)</td><td><code>src/pack.rs</code></td></tr>
 <tr><td>Движение, подбор, атака, поверхности шага, инвентарь</td><td><code>src/game/tests.rs</code></td></tr>
+<tr><td>Экипировка и зелья в партии (бонусы, замена, экраны <code>E</code>/<code>P</code>)</td><td><code>src/game/tests.rs</code></td></tr>
 <tr><td>Адаптивность экранов (размеры, камера, HUD, меню, resize)</td><td><code>src/game/tests.rs</code></td></tr>
 <tr><td>Lua-скрипты (события, команды, песочница, лимиты VM)</td><td><code>src/script/tests.rs</code></td></tr>
 <tr><td>Ядро инвентаря (слоты, стеки, переполнение)</td><td><code>src/inventory.rs</code></td></tr>
+<tr><td>Ядро экипировки (слоты, бонусы, замена)</td><td><code>src/equipment.rs</code></td></tr>
 <tr><td>Рендер (truecolor, фон, blit, fill)</td><td><code>src/term.rs</code></td></tr>
 <tr><td>UI-виджеты и цветовые темы</td><td><code>src/ui/tests.rs</code></td></tr>
 <tr><td>Переходы экранов (меню → игра → пауза → победа)</td><td><code>src/game/tests.rs</code></td></tr>
 <tr><td>Headless-симуляция партий (песочница)</td><td><code>src/game/sim.rs</code> + тесты</td></tr>
-<tr><td>Сквозные прогоны примеров (инвентарь, скрипты, <code>hollow_depths</code>)</td><td><code>tests/integration.rs</code></td></tr>
+<tr><td>Сквозные прогоны примеров (инвентарь, экипировка, скрипты, <code>hollow_depths</code>)</td><td><code>tests/integration.rs</code></td></tr>
 </table></div>
 
     <p>Запуск: <code>cargo test</code>.</p>
 
     <h2>🌱 Точки роста (идеи для дополнения)</h2>
 
-    <p>Минимальный движок намеренно простой. Часть идей уже воплощена (темы интерфейса, поверхности и звуки шага, скриптовые события, песочница, инвентарь со стеками, адаптивный экран), куда расширять дальше:</p>
+    <p>Минимальный движок намеренно простой. Часть идей уже воплощена (темы интерфейса, поверхности и звуки шага, скриптовые события, песочница, инвентарь со стеками, экипировка и зелья, адаптивный экран), куда расширять дальше:</p>
 
-    <ul><li><strong>Инвентарь целиком</strong> — экипировка, использование лечебных предметов с клавиш, ключи и двери, экран инвентаря и экран характеристик, доступ к инвентарю из Lua (волна 2 Roadmap).</li><li><strong>Генерация уровней</strong> — процедурные комнаты/коридоры прямо в <code>.rgl</code> (директива <code>dungeon</code> с семеном).</li><li><strong>Новые типы сущностей и AI</strong> — стрелки (дальняя атака), лечение, нейтральные NPC, торговля.</li><li><strong>Несколько этажей</strong> — лестницы <code>&gt;</code> / <code>&lt;</code> и переходы между картами.</li><li><strong>Свет</strong> — источники света и динамическое освещение (темы интерфейса уже есть; речь про свет в самой карте).</li><li><strong>Фоновая музыка</strong> — процедурный музыкальный слой поверх эффектов (громкость музыки уже отделена от громкости эффектов).</li><li><strong>Сохранения</strong> — сериализация <code>Game</code> (текущий <code>.rlpack</code> уже почти подходит).</li></ul>
+    <ul><li><strong>Инвентарь целиком</strong> — ключи и двери, экран инвентаря, экран характеристик и доступ к инвентарю из Lua (волна 2 Roadmap).</li><li><strong>Генерация уровней</strong> — процедурные комнаты/коридоры прямо в <code>.rgl</code> (директива <code>dungeon</code> с семеном).</li><li><strong>Новые типы сущностей и AI</strong> — стрелки (дальняя атака), лечение, нейтральные NPC, торговля.</li><li><strong>Несколько этажей</strong> — лестницы <code>&gt;</code> / <code>&lt;</code> и переходы между картами.</li><li><strong>Свет</strong> — источники света и динамическое освещение (темы интерфейса уже есть; речь про свет в самой карте).</li><li><strong>Фоновая музыка</strong> — процедурный музыкальный слой поверх эффектов (громкость музыки уже отделена от громкости эффектов).</li><li><strong>Сохранения</strong> — сериализация <code>Game</code> (текущий <code>.rlpack</code> уже почти подходит).</li></ul>
 
     <p>Чтобы добавить механику, обычно достаточно:</p>
 
@@ -1500,10 +1556,11 @@ theme   u16 длина + utf8 имя цветовой темы (v3)</code></pre>
 
     <h2>➡️ Куда дальше</h2>
 
-    <ul><li><a href="#/first-project-guide">🗺 Первый квест</a> — применить всё на практике.</li><li><a href="#/ui-toolkit">🛠 Мастерская интерфейсов</a> — свои экраны из виджетов.</li><li><a href="#/scripting">🔮 Книга заклинаний</a> — Lua-скрипты игровой логики.</li></ul>`
-},
+    <ul><li><a href="#/first-project-guide">🗺 Первый квест</a> — применить всё на практике.</li><li><a href="#/ui-toolkit">🛠 Мастерская интерфейсов</a> — свои экраны из виджетов.</li><li><a href="#/scripting">🔮 Книга заклинаний</a> — Lua-скрипты игровой логики.</li></ul>
+  `
+}
 
-/* ─────────────────────────── ГАЙД ПЕРВОГО ПРОЕКТА ─────────────────────────── */
+/* ─────────────────────────── ПЕРВЫЙ КВЕСТ ─────────────────────────── */
 {
   id: "first-project-guide",
   icon: "🗺",
@@ -1745,7 +1802,7 @@ end</code></pre></div>
     <p>Через лаунчер — тоже самое, с проверкой системы:</p>
 
     <div class="code-block"><div class="code-head"><span>bash</span><button class="code-copy">копировать</button></div><pre><code>./target/release/rl-launcher run examples/bone_king.rgl
-# Windows: bin\\rl-launcher.exe run examples\\bone_king.rgl</code></pre></div>
+# Windows: bin\rl-launcher.exe run examples\bone_king.rgl</code></pre></div>
 
     <h2>🧪 Шаг 11. Тест без терминала</h2>
 
@@ -1779,6 +1836,7 @@ fn bone_king_is_winnable() {
 <tr><td>Директивы <code>.rgl</code>, цвета, ошибки парсера</td><td><a href="#/rgl-language">Кодекс</a></td><td>✅ шаги 2–6</td></tr>
 <tr><td>Темы и поверхности</td><td><a href="#/rgl-language">Кодекс</a></td><td>✅ шаги 2, 4</td></tr>
 <tr><td>Инвентарь: слоты, стеки, переполнение</td><td><a href="#/runtime-api">Гримуар</a></td><td>✅ шаги 6–7</td></tr>
+<tr><td>Экипировка (<code>E</code>) и зелья (<code>P</code>)</td><td><a href="#/runtime-api">Гримуар</a></td><td>→ <code>equip_demo</code></td></tr>
 <tr><td>Lua: 12 событий, <code>world</code>-API, песочница</td><td><a href="#/scripting">Книга заклинаний</a></td><td>✅ шаг 8</td></tr>
 <tr><td>Адаптивный экран (resize, камера, HUD)</td><td><a href="#/architecture">Чердаки</a></td><td>✅ шаг 7</td></tr>
 <tr><td>Свой интерфейс из виджетов</td><td><a href="#/ui-toolkit">Мастерская</a></td><td>→ следующий квест</td></tr>
@@ -1792,8 +1850,9 @@ fn bone_king_is_winnable() {
 
     <ul><li><strong>собственная игра</strong> на <code>.rgl</code>: мир, карта, сущности, победа за сбор;</li><li><strong>тема и поверхности</strong>: интерфейс в тёмно-багровых красках, а шаги звучат по-разному на камне, мху и воде;</li><li><strong>инвентарь</strong>: 6 предметов в 3 слотах, стеки Gold и Potion;</li><li><strong>Lua-скрипт</strong>: лечение зельем, ярость склепа, подсказка по <code>char:h</code>;</li><li><strong>адаптивный экран</strong>, который подстраивается под любое окно;</li><li><strong>нативный бинарник</strong> с вшитыми ресурсами и скриптом;</li><li><strong>headless-тест</strong>, гоняющий партию без терминала.</li></ul>
 
-    <p>Возвращайтесь к <a href="#/rgl-language">Кодексу подземелий</a> за новыми директивами, к <a href="#/scripting">Книге заклинаний</a> — за сложной логикой, а к <code>examples/hollow_depths.rgl</code> — за тем, как из таких же кирпичиков собирается большая игра. Путь героя только начинается. ⚔️</p>`
-},
+    <p>Возвращайтесь к <a href="#/rgl-language">Кодексу подземелий</a> за новыми директивами, к <a href="#/scripting">Книге заклинаний</a> — за сложной логикой, а к <code>examples/hollow_depths.rgl</code> — за тем, как из таких же кирпичиков собирается большая игра. Путь героя только начинается. ⚔️</p>
+  `
+}
 
 /* ─────────────────────────── ЛЕТОПИСЬ ОБНОВЛЕНИЙ ─────────────────────────── */
 {
@@ -1808,7 +1867,17 @@ fn bone_king_is_winnable() {
 
     <p>Журнал изменений движка и документации. Новые записи добавляются сверху по ходу разработки.</p>
 
-    <h2>v0.4 — «Инвентарь и адаптивный экран» <span class="badge gold">текущая</span></h2>
+    <h2>v0.5 — «Экипировка и зелья» (текущая)</h2>
+
+    <h3>Движок</h3>
+
+    <ul><li><strong>Экипировка.</strong> Новый модуль <code>equipment</code>: три фиксированных слота (<code>EquipSlot::{Weapon, Armor, Trinket}</code>), рецепт <code>EquipRecipe</code> (имя, тайл, слот, бонусы <code>atk</code>/<code>def</code>/<code>hp</code>) и рантайм-состояние <code>Equipment</code>. Рецепт привязан к <strong>имени</strong> предмета: надеть можно любой предмет с этим именем из инвентаря. В <code>.rgl</code> предмет становится экипируемым флагами <code>equip slot &lt;weapon|armor|trinket&gt;</code> (у него <code>atk</code>/<code>def</code>/<code>hp</code> — это бонусы рецепта). <code>Game::equip_item(name)</code> забирает предмет из инвентаря и применяет бонусы к герою, <code>Game::unequip_slot(slot)</code> снимает надетое; при замене в слоте старый предмет возвращается в инвентарь. Экран экипировки открывается по <strong><code>E</code></strong> и ход не тратит.</li><li><strong>Лечебные предметы/зелья.</strong> У предмета появился флаг <code>heal N</code> (только вместе с <code>item</code>): сколько HP восстанавливает глоток. <code>Game::drink_potion(name)</code> лечит (не выше максимума) и расходует один предмет из стека; на полном здоровье зелье не тратится. <code>Game::healable_stacks()</code> даёт список лечебных стеков для меню. Экран зелий — по <strong><code>P</code></strong>, звук глотка — <code>Spell</code>.</li><li><strong>Формат <code>.rlpack</code> v5.</strong> Сущности научились передавать <code>heal</code> (i16), а в конец контейнера дописан список рецептов экипировки <code>equip</code> (v4). Читатель принимает версии 1–5: старые паки открываются, у них <code>equip</code> пустой и <code>heal = 0</code>.</li><li><strong>Пример.</strong> <code>examples/equip_demo.rgl</code> — подземелье со скелетами: Sword/Axe/Mail/Amulet для экипировки и два зелья <code>Potion</code> с <code>heal 5</code>; победа — <code>kill</code>.</li><li><strong>Тесты.</strong> Модульные: ядро экипировки (5), экипировка в партии (5), экраны <code>E</code>/<code>P</code> (4), зелья в партии (3), парсер <code>equip</code>/<code>slot</code>/<code>heal</code> (4), roundtrip <code>.rlpack</code> v4/v5 и backward-compat v1/v2 (2). Интеграционный: <code>equip_demo</code> — подбор, надевание и round-trip зелий.</li></ul>
+
+    <h3>Документация</h3>
+
+    <ul><li><a href="#/rgl-language">Кодекс подземелий</a>: флаги сущности <code>equip slot …</code> и <code>heal N</code>, типичные ошибки, пример <code>equip_demo</code>.</li><li><a href="#/runtime-api">Гримуар рантайма</a>: <code>EquipSlot</code>/<code>EquipRecipe</code>/<code>Equipment</code>, <code>GameDef.equip</code>, <code>Entity.heal</code>, методы экипировки и зелий, <code>.rlpack</code> v5.</li><li><a href="#/architecture">Чердаки башни</a>: слой <code>equipment</code>, формат v5, экраны экипировки и зелий, обновлённые тесты и точки роста.</li><li>README и веб-версия летописи синхронизированы с вики.</li></ul>
+
+    <h2>v0.4 — «Инвентарь и адаптивный экран»</h2>
 
     <h3>Движок</h3>
 
@@ -1876,7 +1945,8 @@ fn bone_king_is_winnable() {
 
     <h2>v0.1.0 — «Заложение фундамента»</h2>
 
-    <ul><li>Ядро движка: <code>tile</code>, <code>map</code>, <code>entity</code>, <code>fov</code>, <code>term</code>, <code>game</code>, <code>pack</code>.</li><li>Язык описания игр <strong><code>.rgl</code></strong> и парсер.</li><li>Бинарный контейнер ресурсов <strong><code>.rlpack</code></strong> (магия <code>RLPK</code>).</li><li>Компилятор <strong><code>rlc</code></strong>: <code>build</code>, <code>pack</code>, <code>run</code>, <code>check</code>.</li><li>Обзор (FOV) алгоритмом Брезенхэма; bump-to-attack; «жадный» AI врагов.</li><li>ANSI truecolor-рендер через <code>ScreenBuffer</code> + <code>buffer_to_ansi</code>.</li><li>Пример игры <code>examples/tiny_dungeon.rgl</code>.</li></ul>`
+    <ul><li>Ядро движка: <code>tile</code>, <code>map</code>, <code>entity</code>, <code>fov</code>, <code>term</code>, <code>game</code>, <code>pack</code>.</li><li>Язык описания игр <strong><code>.rgl</code></strong> и парсер.</li><li>Бинарный контейнер ресурсов <strong><code>.rlpack</code></strong> (магия <code>RLPK</code>).</li><li>Компилятор <strong><code>rlc</code></strong>: <code>build</code>, <code>pack</code>, <code>run</code>, <code>check</code>.</li><li>Обзор (FOV) алгоритмом Брезенхэма; bump-to-attack; «жадный» AI врагов.</li><li>ANSI truecolor-рендер через <code>ScreenBuffer</code> + <code>buffer_to_ansi</code>.</li><li>Пример игры <code>examples/tiny_dungeon.rgl</code>.</li></ul>
+  `
 }
 
 ];

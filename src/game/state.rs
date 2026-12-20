@@ -7,6 +7,7 @@
 //! симуляция — в модуле `sim` этого пакета.
 
 use crate::entity::{Ai, Entity};
+use crate::equipment::{EquipRecipe, EquipSlot, Equipment};
 use crate::fov;
 use crate::inventory::{Inventory, DEFAULT_SLOTS};
 use crate::map::GameMap;
@@ -97,6 +98,12 @@ pub struct GameDef {
     pub script: Option<String>,
     /// Цветовая тема интерфейса (директива `theme` в `.rgl`).
     pub theme: ui::Theme,
+    /// Рецепты экипируемых предметов (сущности с флагом `equip` в `.rgl`).
+    ///
+    /// Рецепт привязан к **имени** предмета: надеть можно любой предмет с этим
+    /// именем, лежит ли он на карте или уже в инвентаре. Пустой список — в игре
+    /// нет экипируемых предметов.
+    pub equip: Vec<EquipRecipe>,
 }
 
 /// Изменяемое состояние игры.
@@ -138,6 +145,8 @@ pub struct Game {
     pending_events: Vec<(String, script::EventArgs)>,
     /// Инвентарь игрока: подобранные предметы с ограниченным числом слотов.
     inventory: Inventory,
+    /// Экипировка игрока: надетые предметы по слотам.
+    equipment: Equipment,
 }
 
 impl Game {
@@ -182,6 +191,7 @@ impl Game {
             script_busy: false,
             pending_events: Vec::new(),
             inventory: Inventory::new(DEFAULT_SLOTS),
+            equipment: Equipment::new(),
         };
         // Пересчитываем обзор от стартовой позиции игрока.
         let (px, py) = {
@@ -227,6 +237,157 @@ impl Game {
     /// Инвентарь игрока: подобранные предметы.
     pub fn inventory(&self) -> &Inventory {
         &self.inventory
+    }
+
+    /// Экипировка игрока: надетые предметы по слотам.
+    pub fn equipment(&self) -> &Equipment {
+        &self.equipment
+    }
+
+    /// Рецепт экипируемого предмета по имени (если такое имя есть в описании).
+    pub fn equip_recipe(&self, name: &str) -> Option<&EquipRecipe> {
+        self.def.equip.iter().find(|r| r.name == name)
+    }
+
+    /// Надевает предмет `name` из инвентаря в его слот.
+    ///
+    /// Предмет должен быть экипируемым (иметь рецепт в описании игры) и лежать
+    /// в инвентаре. Если слот уже занят, прежний предмет возвращается в
+    /// инвентарь, а его бонусы снимаются. Бонусы нового предмета применяются к
+    /// характеристикам героя. Возвращает `true`, если надевание состоялось.
+    pub fn equip_item(&mut self, name: &str) -> bool {
+        // Рецепт обязателен: без него предмет не экипируется.
+        let Some(recipe) = self.equip_recipe(name).cloned() else {
+            self.log_msg(format!("«{}» нельзя экипировать.", name));
+            return false;
+        };
+        // Предмет должен быть в инвентаре.
+        if !self.inventory.has(name) {
+            self.log_msg(format!("«{}» нет в инвентаре.", name));
+            return false;
+        }
+        // Забираем один предмет из инвентаря (он уходит в слот).
+        self.inventory.remove(name, 1);
+        // Если слот был занят — снимаем старый: бонусы вниз, предмет в инвентарь.
+        if let Some(old) = self.equipment.equip(recipe.clone()) {
+            self.apply_equip_bonus(&old, -1);
+            self.return_to_inventory(&old);
+            self.log_msg(format!("Снято: «{}».", old.name));
+        }
+        // Надеваем новый и применяем бонусы.
+        self.apply_equip_bonus(&recipe, 1);
+        self.log_msg(format!(
+            "Надето: «{}» [{}].",
+            recipe.name,
+            recipe.slot.title()
+        ));
+        true
+    }
+
+    /// Снимает предмет из слота, возвращая его в инвентарь.
+    ///
+    /// Бонусы предмета вычитаются из характеристик героя. Возвращает `true`, если
+    /// слот был занят и предмет снят.
+    pub fn unequip_slot(&mut self, slot: EquipSlot) -> bool {
+        let Some(recipe) = self.equipment.unequip(slot) else {
+            return false; // слот и так пуст
+        };
+        self.apply_equip_bonus(&recipe, -1);
+        self.return_to_inventory(&recipe);
+        self.log_msg(format!("Снято: «{}».", recipe.name));
+        true
+    }
+
+    /// Возвращает предмет в инвентарь (при снятии или замене в слоте).
+    ///
+    /// Если инвентарь полон и стека с таким именем нет, предмет теряется — но
+    /// это крайний случай (освободив слот, чаще всего место находится).
+    fn return_to_inventory(&mut self, recipe: &EquipRecipe) {
+        if self.inventory.add(&recipe.name, recipe.tile, 1) == 0 {
+            self.log_msg(format!("Инвентарь полон: «{}» потеряно.", recipe.name));
+        }
+    }
+
+    /// Применяет (или снимает, при `sign = -1`) бонусы надетого предмета к
+    /// герою.
+    ///
+    /// При надевании бонус к здоровью сразу добавляется к текущему HP; при
+    /// снятии HP не даёт превысить уменьшившийся максимум.
+    fn apply_equip_bonus(&mut self, recipe: &EquipRecipe, sign: i32) {
+        let p = self.player_mut();
+        p.attack += sign * recipe.atk_bonus;
+        p.defense += sign * recipe.def_bonus;
+        p.max_hp += sign * recipe.hp_bonus;
+        if sign > 0 {
+            p.hp += recipe.hp_bonus;
+        } else if p.hp > p.max_hp {
+            p.hp = p.max_hp;
+        }
+    }
+
+    /// Сколько HP восстанавливает лечебный предмет с именем `name`
+    /// (0 — предмет не лечебный).
+    pub fn heal_amount(&self, name: &str) -> i32 {
+        self.def
+            .entities
+            .iter()
+            .find(|e| e.is_item && e.name == name && e.heal > 0)
+            .map(|e| e.heal)
+            .unwrap_or(0)
+    }
+
+    /// Лечебные стеки в инвентаре: `(имя, сколько HP лечит, количество)`.
+    ///
+    /// По этому списку строится меню зелий (клавиша `P`).
+    pub fn healable_stacks(&self) -> Vec<(String, i32, u32)> {
+        self.inventory
+            .items()
+            .iter()
+            .filter_map(|item| {
+                let heal = self.heal_amount(&item.name);
+                if heal > 0 {
+                    Some((item.name.clone(), heal, item.count))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// Выпивает лечебный предмет `name` из инвентаря.
+    ///
+    /// Восстанавливает HP (не выше максимума) и расходует один предмет из
+    /// стека. Возвращает `true`, если зелье выпито. Отказы: предмет не
+    /// лечебный, его нет в инвентаре или здоровье уже полное.
+    pub fn drink_potion(&mut self, name: &str) -> bool {
+        let heal = self.heal_amount(name);
+        if heal <= 0 {
+            self.log_msg(format!("«{}» нельзя выпить.", name));
+            return false;
+        }
+        if !self.inventory.has(name) {
+            self.log_msg(format!("«{}» нет в инвентаре.", name));
+            return false;
+        }
+        // На полном здоровье зелье не тратим — жалко.
+        if self.player().hp >= self.player().max_hp {
+            self.log_msg("Здоровье уже полное — зелье не нужно.".into());
+            return false;
+        }
+        // Расходуем один предмет из стека и лечим героя.
+        self.inventory.remove(name, 1);
+        let (healed, hp, max_hp) = {
+            let p = self.player_mut();
+            let before = p.hp;
+            p.hp = (p.hp + heal).min(p.max_hp);
+            (p.hp - before, p.hp, p.max_hp)
+        };
+        self.log_msg(format!(
+            "Выпито «{}»: +{} HP ({}/{}).",
+            name, healed, hp, max_hp
+        ));
+        self.sfx.push(Sfx::Spell);
+        true
     }
 
     /// Пересчитывает видимость и исследованные клетки от точки `(px, py)`.
@@ -450,6 +611,7 @@ impl Game {
             name: spec.name,
             is_player: false,
             is_item: spec.item,
+            heal: 0,
             ai: if spec.hostile { Ai::Hostile } else { Ai::Static },
         });
     }

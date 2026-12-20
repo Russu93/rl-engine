@@ -19,17 +19,23 @@
 //! map     height*width значений u16 (id тайлов, построчно)
 //! entities u16 количество, затем для каждой сущности:
 //!            tile u16, x i16, y i16, hp i32, max_hp i32,
-//!            attack i16, defense i16, flags u8, name u16 длина + utf8
+//!            attack i16, defense i16, heal i16 (v5), flags u8, name u16 длина + utf8
 //! player  u16               id сущности-игрока
 //! intro   u16 количество, затем для каждой строки: u16 длина + utf8
 //! script  u8 присутствие (0/1); при 1: u32 длина + utf8 исходника Lua (v2)
 //! theme   u16 длина + utf8 имя цветовой темы (v3)
+//! equip   u16 количество, затем для каждого рецепта (v4):
+//!            name u16 длина + utf8, slot u8, tile u16,
+//!            atk_bonus i16, def_bonus i16, hp_bonus i16
 //! ```
 //!
 //! Поверхность тайла (камень/мягкая/влажная) упакована в биты 2–3 байта
 //! флагов тайла (v3); в v1–v2 она отсутствует и читается как «камень».
+//! Рецепты экипировки (v4) в v1–v3 отсутствуют и читаются как пустой список.
+//! Лечение предмета (v5) в v1–v4 отсутствует и читается как 0.
 
 use crate::entity::{Ai, Entity};
+use crate::equipment::{EquipRecipe, EquipSlot};
 use crate::game::{GameDef, Victory};
 use crate::map::GameMap;
 use crate::tile::{Color, Surface, TileDef};
@@ -39,8 +45,10 @@ use crate::ui::Theme;
 const MAGIC: &[u8; 4] = b"RLPK";
 /// Текущая версия формата (увеличивается при несовместимых изменениях).
 /// v2 добавляет Lua-скрипт игровой логики в конец контейнера;
-/// v3 добавляет цветовую тему и поверхности тайлов.
-const VERSION: u16 = 3;
+/// v3 добавляет цветовую тему и поверхности тайлов;
+/// v4 добавляет рецепты экипируемых предметов;
+/// v5 добавляет лечение предмета (`heal`) у сущностей.
+const VERSION: u16 = 5;
 
 /// Записывает строку в выходной буфер: длина (u16) + UTF-8 байты.
 fn write_str(out: &mut Vec<u8>, s: &str) {
@@ -128,6 +136,9 @@ pub fn pack(def: &GameDef) -> Vec<u8> {
         out.extend_from_slice(&e.max_hp.to_le_bytes());
         out.extend_from_slice(&(e.attack as i16).to_le_bytes());
         out.extend_from_slice(&(e.defense as i16).to_le_bytes());
+        // Лечение предмета (формат v5): сколько HP восстанавливает при
+        // употреблении (0 — не лечебный).
+        out.extend_from_slice(&(e.heal as i16).to_le_bytes());
         // Флаги сущности: бит 0 = player, бит 1 = item, бит 2 = hostile.
         let mut flags = 0u8;
         if e.is_player {
@@ -170,6 +181,18 @@ pub fn pack(def: &GameDef) -> Vec<u8> {
     // читатель трактует пустое имя как «night».
     write_str(&mut out, def.theme.name);
 
+    // --- Рецепты экипируемых предметов (формат v4) ---
+    // Слот кодируется одним байтом (0 = оружие, 1 = броня, 2 = аксессуар).
+    out.extend_from_slice(&(def.equip.len() as u16).to_le_bytes());
+    for r in &def.equip {
+        write_str(&mut out, &r.name);
+        out.push(r.slot.index() as u8);
+        out.extend_from_slice(&r.tile.to_le_bytes());
+        out.extend_from_slice(&(r.atk_bonus as i16).to_le_bytes());
+        out.extend_from_slice(&(r.def_bonus as i16).to_le_bytes());
+        out.extend_from_slice(&(r.hp_bonus as i16).to_le_bytes());
+    }
+
     out
 }
 
@@ -185,7 +208,8 @@ pub fn unpack(buf: &[u8]) -> Result<GameDef, String> {
     }
     pos += 4;
     // Проверяем версию формата: поддерживаются v1 (без скрипта), v2 (со
-    // скриптом) и v3 (с темой и поверхностями тайлов).
+    // скриптом), v3 (с темой и поверхностями тайлов), v4 (с экипировкой)
+    // и v5 (с лечением предметов).
     let version = read_u16(buf, &mut pos)?;
     if version < 1 || version > VERSION {
         return Err(format!("unsupported pack version {}", version));
@@ -252,6 +276,12 @@ pub fn unpack(buf: &[u8]) -> Result<GameDef, String> {
         let max_hp = read_i32(buf, &mut pos)?;
         let attack = read_i16(buf, &mut pos)? as i32;
         let defense = read_i16(buf, &mut pos)? as i32;
+        // Лечение предмета (v5); в старых паках его не было — 0.
+        let heal = if version >= 5 {
+            read_i16(buf, &mut pos)? as i32
+        } else {
+            0
+        };
         let flags = read_u8(buf, &mut pos)?;
         let ename = read_str(buf, &mut pos)?;
         entities.push(Entity {
@@ -267,6 +297,7 @@ pub fn unpack(buf: &[u8]) -> Result<GameDef, String> {
             name: ename,
             is_player: flags & 1 != 0,
             is_item: flags & 2 != 0,
+            heal,
             ai: if flags & 4 != 0 { Ai::Hostile } else { Ai::Static },
         });
     }
@@ -314,6 +345,38 @@ pub fn unpack(buf: &[u8]) -> Result<GameDef, String> {
         Theme::night()
     };
 
+    // --- Рецепты экипируемых предметов (только в формате v4) ---
+    // В v1–v3 поля нет — экипируемых предметов в игре не было.
+    let equip = if version >= 4 {
+        let count = read_u16(buf, &mut pos)? as usize;
+        let mut equip = Vec::with_capacity(count);
+        for _ in 0..count {
+            let name = read_str(buf, &mut pos)?;
+            let slot_byte = read_u8(buf, &mut pos)?;
+            let slot = match slot_byte {
+                0 => EquipSlot::Weapon,
+                1 => EquipSlot::Armor,
+                2 => EquipSlot::Trinket,
+                b => return Err(format!("unknown equip slot {} in pack", b)),
+            };
+            let tile = read_u16(buf, &mut pos)?;
+            let atk_bonus = read_i16(buf, &mut pos)? as i32;
+            let def_bonus = read_i16(buf, &mut pos)? as i32;
+            let hp_bonus = read_i16(buf, &mut pos)? as i32;
+            equip.push(EquipRecipe {
+                name,
+                tile,
+                slot,
+                atk_bonus,
+                def_bonus,
+                hp_bonus,
+            });
+        }
+        equip
+    } else {
+        Vec::new()
+    };
+
     Ok(GameDef {
         name,
         width,
@@ -327,6 +390,7 @@ pub fn unpack(buf: &[u8]) -> Result<GameDef, String> {
         intro,
         script,
         theme,
+        equip,
     })
 }
 
@@ -441,20 +505,120 @@ mod tests {
     }
 
     #[test]
-    fn old_packs_without_theme_still_unpack() {
-        // пак v2 (до темы): убираем хвост с темой — должен читаться как ночь.
+    fn equip_roundtrip() {
+        // Рецепты экипировки должны пережить бинарный round-trip.
         let mut def = demo_def();
-        def.script = Some("function on_start(world) end".into());
-        let bytes = pack(&def);
-        // Тема пишется в конце как u16-длина + utf8 имя (у «night» это 7 байт).
-        let tail = 2 + def.theme.name.len();
-        let trimmed = &bytes[..bytes.len() - tail];
-        // Понижаем версию до 2 (байты 4..6).
-        let mut v2 = trimmed.to_vec();
-        v2[4..6].copy_from_slice(&2u16.to_le_bytes());
-        let back = unpack(&v2).expect("v2 pack must still unpack");
+        def.equip = vec![
+            EquipRecipe {
+                name: "Sword".into(),
+                tile: 4,
+                slot: EquipSlot::Weapon,
+                atk_bonus: 2,
+                def_bonus: 0,
+                hp_bonus: 0,
+            },
+            EquipRecipe {
+                name: "Mail".into(),
+                tile: 4,
+                slot: EquipSlot::Armor,
+                atk_bonus: 0,
+                def_bonus: 1,
+                hp_bonus: 5,
+            },
+        ];
+        let back = unpack(&pack(&def)).expect("unpack");
+        assert_eq!(back.equip.len(), 2);
+        assert_eq!(back.equip[0].name, "Sword");
+        assert_eq!(back.equip[0].slot, EquipSlot::Weapon);
+        assert_eq!(back.equip[0].atk_bonus, 2);
+        assert_eq!(back.equip[1].slot, EquipSlot::Armor);
+        assert_eq!(back.equip[1].def_bonus, 1);
+        assert_eq!(back.equip[1].hp_bonus, 5);
+        // Игра без экипируемых предметов.
+        let back2 = unpack(&pack(&demo_def())).expect("unpack");
+        assert!(back2.equip.is_empty());
+    }
+
+    #[test]
+    fn heal_roundtrip() {
+        // Лечение предмета (v5) должно пережить бинарный round-trip.
+        let mut def = demo_def();
+        def.entities[1].heal = 7; // золото-стек становится «лечебным» для теста
+        let back = unpack(&pack(&def)).expect("unpack");
+        assert_eq!(back.entities[1].heal, 7);
+        // Остальные сущности — без лечения.
+        assert_eq!(back.entities[0].heal, 0);
+        assert_eq!(back.entities[2].heal, 0);
+    }
+
+    /// Пишет строку в буфер для ручной сборки старого пака (u16-длина + utf8).
+    fn push_str(out: &mut Vec<u8>, s: &str) {
+        out.extend_from_slice(&(s.len() as u16).to_le_bytes());
+        out.extend_from_slice(s.as_bytes());
+    }
+
+    /// Собирает минимальный пак старого формата (v1/v2) вручную: без темы (v3),
+    /// экипировки (v4) и лечения сущностей (v5). Нужен, чтобы проверить, что
+    /// читатель всё ещё понимает старые `.rlpack`.
+    fn legacy_pack(version: u16, with_script: bool) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"RLPK");
+        out.extend_from_slice(&version.to_le_bytes());
+        push_str(&mut out, "old");
+        // size 3x1, vision 1, victory = collect
+        out.extend_from_slice(&3u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1i16.to_le_bytes());
+        out.push(0);
+        // Два тайла: пол (проходимый, прозрачный) и стена (глухая).
+        out.extend_from_slice(&2u16.to_le_bytes());
+        out.extend_from_slice(&('.' as u32).to_le_bytes());
+        out.extend_from_slice(&[150, 150, 150, 1 | 2]);
+        push_str(&mut out, "floor");
+        out.extend_from_slice(&('#' as u32).to_le_bytes());
+        out.extend_from_slice(&[100, 100, 100, 0]);
+        push_str(&mut out, "wall");
+        // Карта 3x1: три клетки пола (id 0).
+        for _ in 0..3 {
+            out.extend_from_slice(&0u16.to_le_bytes());
+        }
+        // Одна сущность — игрок. В v1/v2 поля `heal` нет.
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // tile floor
+        out.extend_from_slice(&1i16.to_le_bytes()); // x
+        out.extend_from_slice(&0i16.to_le_bytes()); // y
+        out.extend_from_slice(&10i32.to_le_bytes()); // hp
+        out.extend_from_slice(&10i32.to_le_bytes()); // max_hp
+        out.extend_from_slice(&3i16.to_le_bytes()); // attack
+        out.extend_from_slice(&1i16.to_le_bytes()); // defense
+        out.push(1); // flags: player
+        push_str(&mut out, "Hero");
+        // player_id, пустой стартовый журнал
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        // Скрипт — только в v2.
+        if with_script {
+            out.push(1);
+            let src = "function on_start(world) end";
+            out.extend_from_slice(&(src.len() as u32).to_le_bytes());
+            out.extend_from_slice(src.as_bytes());
+        }
+        out
+    }
+
+    #[test]
+    fn old_packs_without_theme_still_unpack() {
+        // v2 (со скриптом, без темы/экипировки/лечения) должен читаться.
+        let back = unpack(&legacy_pack(2, true)).expect("v2 pack must still unpack");
         assert_eq!(back.theme, Theme::night());
         assert_eq!(back.tiles[0].surface, Surface::Stone);
         assert!(back.script.is_some());
+        assert!(back.equip.is_empty());
+        assert_eq!(back.entities[0].heal, 0, "в старом паке лечения нет");
+        // v1 (без скрипта) тоже читается.
+        let back1 = unpack(&legacy_pack(1, false)).expect("v1 pack must still unpack");
+        assert!(back1.script.is_none());
+        assert_eq!(back1.theme, Theme::night());
+        assert_eq!(back1.entities[0].heal, 0);
     }
 }

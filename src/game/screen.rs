@@ -232,10 +232,16 @@ impl Game {
                 .render(&mut buf, Rect::new(0, hud_top + 5, screen_w, 1));
         }
 
-        // Строка 6: подсказки по клавишам.
-        KeyHints::new()
-            .add("↑↓←→", "ход")
-            .add(".", "ждать")
+        // Строка 6: подсказки по клавишам. Подсказки `E` и `P` показываем
+        // только там, где в игре есть экипируемые и лечебные предметы.
+        let mut hints = KeyHints::new().add("↑↓←→", "ход").add(".", "ждать");
+        if !self.def.equip.is_empty() {
+            hints = hints.add("E", "экип");
+        }
+        if self.def.entities.iter().any(|e| e.is_item && e.heal > 0) {
+            hints = hints.add("P", "зелье");
+        }
+        hints
             .add("Esc", "пауза")
             .add("M", "звук")
             .colors(th.gold, th.parchment)

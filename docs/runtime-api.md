@@ -18,6 +18,7 @@ use rl_engine::{
     GameMap,                                 // сетка подземелья
     Ai, Entity,                              // сущности и поведение
     Inventory, Item,                         // инвентарь игрока
+    EquipSlot, EquipRecipe, Equipment,       // экипировка героя
     Input, ScreenBuffer,                     // ввод и буфер экрана
     draw_frame, Align, Dialog, DialogResult, // UI: рамки, диалоги
     FrameStyle, KeyHints, Label, Menu,       // UI: меню, лейблы
@@ -27,7 +28,7 @@ use rl_engine::{
 ```
 
 Модули: `tile`, `map`, `entity`, `fov`, `term`, `ui`, `game`, `sound`,
-`script`, `pack`, `inventory`, `rlc`, `launcher`. Устройство слоёв —
+`script`, `pack`, `inventory`, `equipment`, `rlc`, `launcher`. Устройство слоёв —
 в [Чердаках башни](architecture.md).
 
 ---
@@ -50,6 +51,7 @@ use rl_engine::{
 | `intro` | `Vec<String>` | стартовые строки журнала |
 | `script` | `Option<String>` | исходник Lua-скрипта (директива `script`) |
 | `theme` | `ui::Theme` | цветовая тема интерфейса (`Theme` — в [Мастерской](ui-toolkit.md#-цветовые-темы-uitheme)) |
+| `equip` | `Vec<EquipRecipe>` | рецепты экипируемых предметов (флаги `equip slot …`) |
 
 ---
 
@@ -99,6 +101,7 @@ use rl_engine::{
 | `attack`, `defense` | `i32` | сила атаки и защита |
 | `name` | `String` | имя в журнале |
 | `is_player`, `is_item` | `bool` | роли сущности |
+| `heal` | `i32` | сколько HP лечит предмет при употреблении (0 — не лечебный; флаг `heal N`) |
 | `ai` | `Ai` | `Static` (предметы, декор) или `Hostile` (враг) |
 
 Методы: `alive()` — `hp > 0`; `damage_from(attacker_attack)` — урон с учётом
@@ -140,7 +143,46 @@ pub struct Inventory { /* ... */ }
 * при успехе — «Подобрано: «…» (в инвентаре: N).», звук `Pickup`, `on_pickup`;
 * `Game::inventory()` даёт `&Inventory` только для чтения.
 
-> ⚠️ Экран инвентаря, использование предметов и доступ к инвентарю из Lua
+---
+
+## 🛡 Экипировка и зелья
+
+Рантайм-состояние партии (`src/equipment.rs`, `src/game/state.rs`): надетые
+предметы и выпитые зелья в `.rlpack` не сериализуются.
+
+```rust
+pub enum EquipSlot { Weapon, Armor, Trinket }          // три фиксированных слота
+pub struct EquipRecipe { pub name: String, pub tile: u16, pub slot: EquipSlot,
+                         pub atk_bonus: i32, pub def_bonus: i32, pub hp_bonus: i32 }
+pub struct Equipment { /* worn: [Option<EquipRecipe>; 3] */ }
+```
+
+Рецепт привязан к **имени** предмета: надеть можно любой предмет с этим
+именем из инвентаря. В `.rgl` предмет становится экипируемым флагами
+`equip slot <weapon|armor|trinket>`; у него `atk`/`def`/`hp` — это бонусы
+рецепта, а не характеристики сущности.
+
+| Метод `Game` | Смысл |
+|---|---|
+| `game.equipment()` | надетые предметы (`&Equipment`) |
+| `game.equip_recipe(name)` | рецепт экипируемого предмета по имени (`Option<&EquipRecipe>`) |
+| `game.equip_item(name) -> bool` | надеть предмет из инвентаря; старый из слота возвращается |
+| `game.unequip_slot(slot) -> bool` | снять надетое, вернув предмет в инвентарь |
+| `game.heal_amount(name) -> i32` | сколько HP лечит предмет (`0` — не лечебный) |
+| `game.healable_stacks() -> Vec<(String, i32, u32)>` | лечебные стеки: имя, лечение, количество |
+| `game.drink_potion(name) -> bool` | выпить: +HP (не выше максимума), −1 из стека |
+
+Как это работает в партии:
+
+* надевание/снятие **не тратят ход** (клавиши `E` и `P` обрабатываются
+  экранным слоем); при замене в слоте старый предмет возвращается в
+  инвентарь, а его бонусы снимаются;
+* `heal N` имеет смысл только у предметов (`item`): зелье лечит, но при
+  полном здоровье не тратится; звук глотка — `Spell`;
+* бонусы `hp_bonus` при надевании сразу добавляются к текущему HP, при
+  снятии HP не превышает уменьшившийся максимум.
+
+> ⚠️ Экран инвентаря (просмотр всех предметов) и доступ к инвентарю из Lua
 > пока не реализованы — это следующие пункты волны 2. Сейчас подобранное
 > видно по журналу и через `Game::inventory()`.
 
@@ -158,6 +200,7 @@ pub struct Inventory { /* ... */ }
 | `game.over` / `game.won` | игра завершена / победой |
 | `game.player()` | ссылка на сущность игрока |
 | `game.inventory()` | инвентарь игрока (`&Inventory`) |
+| `game.equipment()` | экипировка игрока (`&Equipment`) |
 | `game.step(input)` | один полный ход (игрок → монстры → обзор → итог) |
 | `game.on_key(input)` | хук ввода: породить событие скрипта `on_key` |
 | `game.drain_sfx()` | забрать и очистить очередь звуков шага |
@@ -257,7 +300,8 @@ script.take_commands() -> Vec<Command>  // забрать очередь ком�
 | `pack::pack(&def) -> Vec<u8>` | сериализовать `GameDef` в байты |
 | `pack::unpack(&bytes) -> Result<GameDef, String>` | десериализовать обратно |
 
-Текущий формат — версия 3 (скрипт, тема, поверхности тайлов). Подробная
+Текущий формат — версия 5 (скрипт, тема, поверхности тайлов, экипировка,
+лечение предметов). Подробная
 раскладка полей и правила совместимости версий — в
 [Чердаках башни](architecture.md#-формат-rlpack).
 

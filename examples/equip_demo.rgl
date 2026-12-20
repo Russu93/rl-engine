@@ -1,0 +1,74 @@
+# equip_demo.rgl — демонстрация экипировки и зелий (волна 2, пункты 2–3)
+#
+# Запустить из исходника:  rlc run   examples/equip_demo.rgl
+# Собрать бинарник:        rlc build examples/equip_demo.rgl -o equip_demo
+# Проверить:               rlc check examples/equip_demo.rgl
+#
+# Что показывает этот пример:
+#   * экипируемые предметы: Sword и Axe (оружие), Mail (броня), Amulet (аксессуар);
+#   * клавиша E открывает экран экипировки: надеть предмет из инвентаря
+#     или снять надетый; при замене в слоте старый предмет возвращается в инвентарь;
+#   * бонусы экипировки меняют характеристики героя: атаку, защиту и максимум HP;
+#   * лечебные зелья (Potion, `heal N`): клавиша P открывает экран зелий и
+#     выпивает выбранный предмет, восстанавливая HP (но не выше максимума);
+#   * победа — убить всех скелетов; без экипировки и лечения это сложно.
+
+game "Equip Demo"
+size 30 12
+vision 8
+victory kill
+
+msg "Ты в подземелье, кишащем скелетами."
+msg "Найди Sword, Mail и Amulet — и надень их клавишей E."
+msg "Зелья (Potion) пьются клавишей P: они лечат HP в бою."
+msg "Скелеты сильнее: экипируйся и лечись, прежде чем атаковать."
+
+tile floor  .  gray        walk see
+tile wall   #  dark_gray   solid opaque
+tile hero   @  yellow      walk see
+tile sword  /  light_gray  walk see
+tile axe    \  light_gray  walk see
+tile mail   =  blue        walk see
+tile amulet ~  magenta     walk see
+tile potion !  magenta     walk see
+tile skeleton s  red       walk see
+tile gold   $  gold        walk see
+
+map {
+"##############################"
+"#............................#"
+"#............................#"
+"#....####..........####......#"
+"#....#....................#..#"
+"#....#....................#..#"
+"#....####..........####......#"
+"#............................#"
+"#............................#"
+"#............................#"
+"#............................#"
+"##############################"
+}
+
+entity hero     Hero     2 2   hp 12 atk 3 def 1 player
+
+# Экипируемые предметы: у предмета с флагом `equip` atk/def/hp — это
+# бонусы рецепта, а не характеристики сущности.
+entity sword  Sword   6 2   item equip slot weapon  atk 2
+entity axe    Axe     23 9  item equip slot weapon  atk 4
+entity mail   Mail    8 9   item equip slot armor   def 1 hp 4
+entity amulet Amulet  26 2  item equip slot trinket hp 5
+
+# Золото — неэкипируемый предмет (для контраста: E его не наденет).
+entity gold   Gold    14 5  item
+
+# Зелья: лечебные предметы с флагом `heal N`. Пьются клавишей P (экран зелий);
+# два одинаковых зелья стекуются в один слот инвентаря.
+entity potion Potion 4 9   item heal 5
+entity potion Potion 6 9   item heal 5
+
+# Скелеты: hp 6, atk 3, def 1. С экипировкой герой получает +4 атк, +1 защ,
+# +9 HP — бой становится выигрышным.
+entity skeleton Skeleton 14 2  hp 6 atk 3 def 1 hostile
+entity skeleton Skeleton 24 5  hp 6 atk 3 def 1 hostile
+entity skeleton Skeleton 12 8  hp 6 atk 3 def 1 hostile
+entity skeleton Skeleton 22 10 hp 6 atk 3 def 1 hostile
