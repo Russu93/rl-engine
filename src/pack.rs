@@ -27,13 +27,19 @@
 //! equip   u16 количество, затем для каждого рецепта (v4):
 //!            name u16 длина + utf8, slot u8, tile u16,
 //!            atk_bonus i16, def_bonus i16, hp_bonus i16
+//! keys    u16 количество, затем для каждого ключа (v6):
+//!            name u16 длина + utf8, lock u16 длина + utf8
+//! doors   u16 количество, затем для каждой двери (v6):
+//!            lock u16 длина + utf8, tile u16, open_tile u16
 //! ```
 //!
 //! Поверхность тайла (камень/мягкая/влажная) упакована в биты 2–3 байта
 //! флагов тайла (v3); в v1–v2 она отсутствует и читается как «камень».
 //! Рецепты экипировки (v4) в v1–v3 отсутствуют и читаются как пустой список.
 //! Лечение предмета (v5) в v1–v4 отсутствует и читается как 0.
+//! Ключи и двери (v6) в v1–v5 отсутствуют и читаются как пустые списки.
 
+use crate::doors::{DoorDef, KeyDef};
 use crate::entity::{Ai, Entity};
 use crate::equipment::{EquipRecipe, EquipSlot};
 use crate::game::{GameDef, Victory};
@@ -47,8 +53,9 @@ const MAGIC: &[u8; 4] = b"RLPK";
 /// v2 добавляет Lua-скрипт игровой логики в конец контейнера;
 /// v3 добавляет цветовую тему и поверхности тайлов;
 /// v4 добавляет рецепты экипируемых предметов;
-/// v5 добавляет лечение предмета (`heal`) у сущностей.
-const VERSION: u16 = 5;
+/// v5 добавляет лечение предмета (`heal`) у сущностей;
+/// v6 добавляет ключи и запертые двери.
+const VERSION: u16 = 6;
 
 /// Записывает строку в выходной буфер: длина (u16) + UTF-8 байты.
 fn write_str(out: &mut Vec<u8>, s: &str) {
@@ -193,6 +200,23 @@ pub fn pack(def: &GameDef) -> Vec<u8> {
         out.extend_from_slice(&(r.hp_bonus as i16).to_le_bytes());
     }
 
+    // --- Ключи (формат v6) ---
+    // Имя предмета-ключа и имя замка, который он открывает.
+    out.extend_from_slice(&(def.keys.len() as u16).to_le_bytes());
+    for k in &def.keys {
+        write_str(&mut out, &k.name);
+        write_str(&mut out, &k.lock);
+    }
+
+    // --- Запертые двери (формат v6) ---
+    // Имя замка и тайлы: закрытый -> открытый.
+    out.extend_from_slice(&(def.doors.len() as u16).to_le_bytes());
+    for d in &def.doors {
+        write_str(&mut out, &d.lock);
+        out.extend_from_slice(&d.tile.to_le_bytes());
+        out.extend_from_slice(&d.open_tile.to_le_bytes());
+    }
+
     out
 }
 
@@ -208,8 +232,8 @@ pub fn unpack(buf: &[u8]) -> Result<GameDef, String> {
     }
     pos += 4;
     // Проверяем версию формата: поддерживаются v1 (без скрипта), v2 (со
-    // скриптом), v3 (с темой и поверхностями тайлов), v4 (с экипировкой)
-    // и v5 (с лечением предметов).
+    // скриптом), v3 (с темой и поверхностями тайлов), v4 (с экипировкой),
+    // v5 (с лечением предметов) и v6 (с ключами и дверями).
     let version = read_u16(buf, &mut pos)?;
     if version < 1 || version > VERSION {
         return Err(format!("unsupported pack version {}", version));
@@ -377,6 +401,33 @@ pub fn unpack(buf: &[u8]) -> Result<GameDef, String> {
         Vec::new()
     };
 
+    // --- Ключи и запертые двери (только в формате v6) ---
+    // В v1–v5 полей нет — ключей и дверей в игре не было.
+    let (keys, doors) = if version >= 6 {
+        let key_count = read_u16(buf, &mut pos)? as usize;
+        let mut keys = Vec::with_capacity(key_count);
+        for _ in 0..key_count {
+            let name = read_str(buf, &mut pos)?;
+            let lock = read_str(buf, &mut pos)?;
+            keys.push(KeyDef { name, lock });
+        }
+        let door_count = read_u16(buf, &mut pos)? as usize;
+        let mut doors = Vec::with_capacity(door_count);
+        for _ in 0..door_count {
+            let lock = read_str(buf, &mut pos)?;
+            let tile = read_u16(buf, &mut pos)?;
+            let open_tile = read_u16(buf, &mut pos)?;
+            doors.push(DoorDef {
+                lock,
+                tile,
+                open_tile,
+            });
+        }
+        (keys, doors)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+
     Ok(GameDef {
         name,
         width,
@@ -391,6 +442,8 @@ pub fn unpack(buf: &[u8]) -> Result<GameDef, String> {
         script,
         theme,
         equip,
+        keys,
+        doors,
     })
 }
 
@@ -551,6 +604,33 @@ mod tests {
         assert_eq!(back.entities[2].heal, 0);
     }
 
+    #[test]
+    fn keys_and_doors_roundtrip() {
+        // Ключи и двери (v6) должны пережить бинарный round-trip.
+        let mut def = demo_def();
+        def.keys = vec![KeyDef {
+            name: "RedKey".into(),
+            lock: "red".into(),
+        }];
+        def.doors = vec![DoorDef {
+            lock: "red".into(),
+            tile: 1,
+            open_tile: 0,
+        }];
+        let back = unpack(&pack(&def)).expect("unpack");
+        assert_eq!(back.keys.len(), 1);
+        assert_eq!(back.keys[0].name, "RedKey");
+        assert_eq!(back.keys[0].lock, "red");
+        assert_eq!(back.doors.len(), 1);
+        assert_eq!(back.doors[0].lock, "red");
+        assert_eq!(back.doors[0].tile, 1);
+        assert_eq!(back.doors[0].open_tile, 0);
+        // Игра без ключей и дверей.
+        let back2 = unpack(&pack(&demo_def())).expect("unpack");
+        assert!(back2.keys.is_empty());
+        assert!(back2.doors.is_empty());
+    }
+
     /// Пишет строку в буфер для ручной сборки старого пака (u16-длина + utf8).
     fn push_str(out: &mut Vec<u8>, s: &str) {
         out.extend_from_slice(&(s.len() as u16).to_le_bytes());
@@ -615,10 +695,14 @@ mod tests {
         assert!(back.script.is_some());
         assert!(back.equip.is_empty());
         assert_eq!(back.entities[0].heal, 0, "в старом паке лечения нет");
+        assert!(back.keys.is_empty(), "в старом паке ключей нет");
+        assert!(back.doors.is_empty(), "в старом паке дверей нет");
         // v1 (без скрипта) тоже читается.
         let back1 = unpack(&legacy_pack(1, false)).expect("v1 pack must still unpack");
         assert!(back1.script.is_none());
         assert_eq!(back1.theme, Theme::night());
         assert_eq!(back1.entities[0].heal, 0);
+        assert!(back1.keys.is_empty());
+        assert!(back1.doors.is_empty());
     }
 }

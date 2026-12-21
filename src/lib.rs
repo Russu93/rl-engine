@@ -40,6 +40,8 @@ pub mod pack;
 pub mod inventory;
 /// Экипировка героя: надетые предметы и их бонусы к характеристикам.
 pub mod equipment;
+/// Ключи и двери: запертые двери и предметы-ключи к ним.
+pub mod doors;
 
 // ---- Модуль тулчейна -----------------------------------------------------------
 
@@ -61,6 +63,7 @@ pub use map::GameMap;
 pub use entity::{Ai, Entity};
 pub use inventory::{Inventory, Item};
 pub use equipment::{EquipRecipe, EquipSlot, Equipment};
+pub use doors::{DoorDef, KeyDef};
 pub use ui::{
     draw_frame, Align, Dialog, DialogResult, FrameStyle, KeyHints, Label, Menu, MenuResult,
     ProgressBar, Rect, Size, Theme,

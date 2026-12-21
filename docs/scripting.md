@@ -118,10 +118,12 @@ on_end (если партия окончена)  ──►  on_turn (в конц
 > 🎒 **Подбор и инвентарь.** Успешный подбор сначала кладёт предмет в
 > инвентарь игрока (10 слотов, одинаковые имена — в один стек), и только
 > потом стреляет `on_pickup`. Если инвентарь полон, предмет остаётся на
-> карте и `on_pickup` не вызывается. Доступа к инвентарю, экипировке и зельям
-> из Lua пока нет — скрипт видит только факт подбора (`имя`, `x`, `y`);
-> API инвентаря для скриптов — в планах волны 2. Подробности —
-> [Гримуар рантайма](runtime-api.md#-инвентарь).
+> карте и `on_pickup` не вызывается. Рюкзаком можно управлять из скрипта:
+> читать `world.inventory` / `world.equipment` / `world.potions`, проверять
+> `world.has(name)` и действовать командами `world.take` / `world.give` /
+> `world.equip` / `world.unequip` / `world.drink`. Подробности —
+> [Гримуар рантайма](runtime-api.md#-инвентарь) и раздел
+> [Рюкзак, экипировка и зелья](#рюкзак-экипировка-и-зелья) ниже.
 
 ---
 
@@ -139,6 +141,9 @@ on_end (если партия окончена)  ──►  on_turn (в конц
 | `entities` | массив | все **живые** сущности (игрок, монстры, предметы) |
 | `items_left` | число | сколько предметов ещё не подобрано |
 | `hostiles_left` | число | сколько враждебных сущностей живо |
+| `inventory` | таблица | рюкзак: `capacity`, `used`, `free`, `full`, `items` |
+| `equipment` | таблица | экипировка: слоты и суммарные бонусы |
+| `potions` | массив | лечебные стеки `{ name, heal, count }` |
 
 ### Сущность
 
@@ -150,8 +155,41 @@ on_end (если партия окончена)  ──►  on_turn (в конц
 | `x`, `y` | число | координаты |
 | `hp`, `max_hp` | число | здоровье и максимум |
 | `attack`, `defense` | число | сила атаки и защита |
+| `heal` | число | сколько HP лечит предмет (`0` — не лечебный) |
 | `alive` | bool | жив ли (в `entities` всегда `true`) |
 | `is_player`, `is_item`, `hostile` | bool | роли сущности |
+
+### Рюкзак, экипировка и зелья
+
+| Таблица | Поля |
+|---|---|
+| `world.inventory` | `capacity` (вместимость), `used` (занято слотов), `free`, `full`, `items` — массив стеков `{ name, tile, count }` |
+| `world.equipment` | `weapon`, `armor`, `trinket` — `{ name, atk_bonus, def_bonus, hp_bonus }` или `nil`; плюс суммарные `atk_bonus`, `def_bonus`, `hp_bonus` |
+| `world.potions` | массив лечебных стеков `{ name, heal, count }` (только предметы с `heal > 0`) |
+
+```lua
+-- Скрипт, который сам лечится и экипируется.
+function on_hurt(world, damage, attacker)
+    if world.player.hp <= 5 and #world.potions > 0 then
+        local p = world.potions[1]
+        world.say("Пью " .. p.name .. " (+" .. p.heal .. " HP)")
+        world.drink(p.name)
+    end
+end
+
+function on_pickup(world, item, x, y)
+    if item == "Sword" then
+        world.equip("Sword")              -- команда: применится после обработчика
+    end
+    if world.has("RedKey") then
+        world.say("Ключ при мне, слотов занято: " .. world.inventory.used)
+    end
+end
+```
+
+> ⚠️ Команды отложенные: сразу после `world.equip(...)` снимок
+> `world.equipment` ещё показывает старое состояние. Бонус виден со
+> следующего события (`on_turn`, `on_move`, …).
 
 ---
 
@@ -166,6 +204,8 @@ on_end (если партия окончена)  ──►  on_turn (в конц
 |---|---|
 | `world.tile(x, y)` | имя тайла в клетке; `nil` — вне карты |
 | `world.walkable(x, y)` | проходима ли клетка (`false` — вне карты или стена) |
+| `world.has(name)` | есть ли предмет с таким именем в рюкзаке |
+| `world.count(name)` | сколько предметов с таким именем в рюкзаке |
 
 ### Действия
 
@@ -178,6 +218,12 @@ on_end (если партия окончена)  ──►  on_turn (в конц
 | `world.set_hp(id, hp)` | изменить здоровье (не больше `max_hp`) |
 | `world.set_attack(id, v)` | изменить силу атаки (не меньше 0) |
 | `world.set_defense(id, v)` | изменить защиту (не меньше 0) |
+| `world.take(name, count)` | убрать предметы из рюкзака |
+| `world.give(name, count)` | положить предметы в рюкзак (тайл берётся с карты) |
+| `world.equip(name)` | надеть предмет из рюкзака в его слот |
+| `world.unequip(slot)` | снять предмет из слота `weapon`/`armor`/`trinket` |
+| `world.drink(name)` | выпить лечебный предмет |
+| `world.open_door(x, y)` | открыть запертую дверь ключом из рюкзака |
 
 ### Параметры `world.spawn(spec)`
 
@@ -199,7 +245,7 @@ on_end (если партия окончена)  ──►  on_turn (в конц
 ### Звуки (`world.sfx`)
 
 `step`, `step_soft`, `step_wet`, `pickup`, `attack`, `hurt`, `kill`,
-`victory`, `defeat`, `wait`, `spell`, `menu_move`, `menu_select`.
+`victory`, `defeat`, `wait`, `spell`, `door`, `menu_move`, `menu_select`.
 Неизвестное имя — ошибка обработчика (см. «Безопасность»).
 
 > 💡 `step_soft` / `step_wet` — варианты шага по мягкой и влажной
@@ -333,7 +379,16 @@ end
   с лимитом зарядов) — все 12 событий и весь API мира;
 * [`examples/hollow_depths.lua`](../examples/hollow_depths.lua) («Hollow
   Depths»: 5 зон, огненный шар по `char:f`, ожоги лавой, алтари-лечилки,
-  подкрепления за реликвии и босс «AbyssLord» во второй фазе).
+  подкрепления за реликвии и босс «AbyssLord» во второй фазе);
+* [`examples/inventory_script_demo.lua`](../examples/inventory_script_demo.lua)
+  («Рюкзак под скриптом»: сам надевает меч, пьёт зелье на малом HP, выдаёт
+  кость за убийство и открывает двери по `char:o`).
+
+Запуск демо с рюкзаком:
+
+```bash
+./target/release/rlc run examples/inventory_script_demo.rgl
+```
 
 ---
 
@@ -348,6 +403,9 @@ end
 | Ошибка Lua в журнале при старте | синтаксис или код верхнего уровня; правьте `.lua` |
 | `world.spawn: обязательное поле 'tile'` | в `spec` нет обязательного поля |
 | `неизвестный звук '...'` | опечатка в имени для `world.sfx` |
+| Бонус экипировки «не применился» | команды отложенные: снимок обновится со следующего события |
+| `world.give` ничего не добавил | рюкзак полон — в журнал попадёт `Скрипт: инвентарь полон …` |
+| `Дверь заперта. Нужен ключ …` | у `world.open_door` нет подходящего ключа в рюкзаке |
 | Обработчик «пропал» | функция должна быть **глобальной** (`function on_turn(...)`), не `local` |
 
 ---

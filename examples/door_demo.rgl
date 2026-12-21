@@ -1,0 +1,75 @@
+# door_demo.rgl — демонстрация ключей и дверей (волна 2, пункт 5)
+#
+# Запустить из исходника:  rlc run   examples/door_demo.rgl
+# Собрать бинарник:        rlc build examples/door_demo.rgl -o door_demo
+# Проверить:               rlc check examples/door_demo.rgl
+#
+# Что показывает этот пример:
+#   * запертая дверь: директива `door <замок> <тайл> <открытый-тайл>` объявляет
+#     непроходимые клетки закрытой дверью; при открытии клетка превращается
+#     в тайл открытой двери (проходимый) — путь остаётся виден;
+#   * ключ: предмет с флагом `key <замок>`. RedKey подходит к замку `red`,
+#     BlueKey — к замку `blue`. BlueKey лежит за первой дверью — цепочка замков;
+#   * упор в запертую дверь тратит ход: если подходящего ключа нет, движок
+#     пишет в журнал «Дверь заперта. Нужен ключ …» и ничего не открывает;
+#   * ключ расходуется при открытии (одна штука из стека инвентаря);
+#   * победа — убить всех скелетов; без второй двери в склеп не попасть.
+
+game "Door Demo"
+size 30 12
+vision 8
+victory kill
+
+msg "Ты в подземелье с двумя запертыми дверями."
+msg "Упор в дверь тратит ход: без ключа она останется закрытой."
+msg "Слева лежит RedKey. За первой дверью — BlueKey и золото."
+msg "За второй дверью — склеп: четыре скелета. Готовься."
+
+tile floor  .  gray        walk see
+tile wall   #  dark_gray   solid opaque
+tile hero   @  yellow      walk see
+tile door   +  brown       solid opaque
+tile door2  =  orange      solid opaque
+tile door_b /  light_gray  walk see
+tile key    k  gold        walk see
+tile skeleton s  red       walk see
+tile potion !  magenta     walk see
+tile gold   $  gold        walk see
+
+map {
+"##############################"
+"#.......#..........#.........#"
+"#.......#..........#.........#"
+"#.......#..........#.........#"
+"#.......#..........#.........#"
+"#.......+..........=.........#"
+"#.......#..........#.........#"
+"#.......#..........#.........#"
+"#.......#..........#.........#"
+"#.......#..........#.........#"
+"#.......#..........#.........#"
+"##############################"
+}
+
+entity hero Hero 2 3 hp 14 atk 4 def 1 player
+
+# Ключи: предмет с флагом `key <замок>`. Имя предмета — то, по чему ключ
+# ищется в инвентаре; замок совпадает с замком двери из директивы `door`.
+# RedKey — до первой двери, BlueKey — за ней (цепочка замков).
+entity key RedKey  3 5  item key red
+entity key BlueKey 12 6 item key blue
+
+# Двери: закрытый тайл (непроходимый) -> открытый тайл (проходимый).
+# Замок `red` держит среднюю зону с BlueKey, замок `blue` — склеп со скелетами.
+door red  door  door_b
+door blue door2 door_b
+
+# Припасы до первой двери: зелье и золото.
+entity potion Potion 5 8 item heal 6
+entity gold   Gold   16 3 item
+
+# Скелеты за дверью замка `blue`: hp 6, atk 3, def 1.
+entity skeleton Skeleton 22 3 hp 6 atk 3 def 1 hostile
+entity skeleton Skeleton 26 3 hp 6 atk 3 def 1 hostile
+entity skeleton Skeleton 22 8 hp 6 atk 3 def 1 hostile
+entity skeleton Skeleton 26 8 hp 6 atk 3 def 1 hostile

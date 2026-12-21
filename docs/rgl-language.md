@@ -34,6 +34,7 @@
 | `tile <id> <символ> <цвет> [walk\|solid] [see\|opaque] [stone\|soft\|wet]` | тип клетки | **да** (хотя бы один) |
 | `map { ... }` | блок с картой | **да** |
 | `entity <тайл> <имя> <x> <y> [флаги]` | сущность на карте | **да** (хотя бы игрок) |
+| `door <замок> <тайл> <открытый-тайл>` | запертая дверь | нет |
 | `script "<файл.lua>"` | Lua-скрипт игровой логики | нет |
 
 ---
@@ -194,7 +195,7 @@ map {
 
 ```text
 entity <тайл> <имя> <x> <y> [hp N] [max_hp N] [atk N] [def N] [player] [item] [hostile]
-       [heal N] [equip slot <weapon|armor|trinket>]
+       [heal N] [key <замок>] [equip slot <weapon|armor|trinket>]
 ```
 
 * `<тайл>` — имя тайла (или его числовой индекс) — задаёт символ и цвет;
@@ -211,6 +212,8 @@ entity <тайл> <имя> <x> <y> [hp N] [max_hp N] [atk N] [def N] [player] [i
 * `hostile` — враг: идёт к герою в обход стен и бьёт вблизи;
 * `heal N` — лечебный предмет (только вместе с `item`): при употреблении
   восстанавливает `N` HP; экран зелий открывается по `P`;
+* `key <замок>` — ключ от запертой двери (только вместе с `item`): подходит
+  к двери с тем же замком и расходуется при открытии;
 * `equip slot <weapon|armor|trinket>` — экипируемый предмет: надеть можно
   клавишей `E`. У такого предмета `atk`/`def`/`hp` — это **бонусы** к
   характеристикам героя, а не его собственные (экран экипировки — `E`).
@@ -221,10 +224,47 @@ entity goblin Goblin 24 2  hp 4  atk 2 def 0 hostile
 entity gold   Gold   21 3  item
 entity potion Potion 19 5  item heal 5
 entity sword  Sword  12 3  item equip slot weapon atk 2
+entity key    RedKey 5 4   item key red
 ```
 
 Идентификаторы сущностей присваиваются по порядку (1, 2, 3, …); игрок
 находится по `GameDef.player_id`.
+
+---
+
+## 🔑 Ключи и двери: `door`
+
+```text
+door <замок> <тайл> <открытый-тайл>
+```
+
+Дверь — это обычные тайлы карты: **закрытый** должен быть непроходимым
+(`solid`), **открытый** — проходимым. Директива связывает тайл с замком и
+говорит движку, во что клетка превратится после открытия.
+
+```text
+tile door  +  brown      solid opaque
+tile door_b /  light_gray walk see
+
+door red  door  door_b
+door blue door2 door_b
+```
+
+Как это играет:
+
+* упор в запертую дверь **тратит ход**, герой остаётся на месте;
+* если в инвентаре есть ключ от этого замка — клетка становится тайлом
+  открытой двери, ключ расходуется (одна штука из стека), в журнал пишется
+  «Дверь открыта ключом …», звучит засов (`Sfx::Door`);
+* если ключа нет — «Дверь заперта. Нужен ключ «…».»;
+* один тайл не может быть дверью двух дверей, а закрытый и открытый тайлы
+  должны различаться — иначе ошибка компиляции;
+* монстры запертую дверь не открывают: она остаётся для них стеной.
+
+Пример целиком — [`examples/door_demo.rgl`](../examples/door_demo.rgl)
+(цепочка RedKey → BlueKey → склеп) и
+[`examples/inventory_script_demo.rgl`](../examples/inventory_script_demo.rgl)
+(двери открывает Lua-скрипт).
 
 ---
 
@@ -294,6 +334,8 @@ entity gold  Gold  17 2 item
 | [`examples/tiny_dungeon.rgl`](../examples/tiny_dungeon.rgl) | минимальная игра на `collect` |
 | [`examples/inventory_demo.rgl`](../examples/inventory_demo.rgl) | стеки и лимит слотов инвентаря |
 | [`examples/equip_demo.rgl`](../examples/equip_demo.rgl) | экипировка (`E`) и зелья (`P`) |
+| [`examples/door_demo.rgl`](../examples/door_demo.rgl) | ключи и двери: цепочка из двух замков |
+| [`examples/inventory_script_demo.rgl`](../examples/inventory_script_demo.rgl) | Lua управляет рюкзаком и дверями |
 | [`examples/script_demo.rgl`](../examples/script_demo.rgl) | Lua: подземелье мстит за золото |
 | [`examples/ashen_crypt.rgl`](../examples/ashen_crypt.rgl) | `theme inferno`, поверхности, все 12 событий Lua |
 | [`examples/hollow_depths.rgl`](../examples/hollow_depths.rgl) | большая игра: 5 зон, 27 предметов, 22 врага, босс |
@@ -319,6 +361,14 @@ entity gold  Gold  17 2 item
 | `entity: equip requires 'slot <weapon\|armor\|trinket>'` | `equip` без слота |
 | `entity: 'slot' requires the 'equip' flag` | `slot` без `equip` |
 | `entity: unknown slot '...'` | неизвестный слот (только `weapon`/`armor`/`trinket`) |
+| `entity: 'key' requires the 'item' flag` | `key <замок>` без `item` |
+| `entity: key needs a lock name` | `key` без имени замка |
+| `door: expected: door <lock> <tile> <open-tile>` | слишком мало токенов в `door` |
+| `door: unknown tile '...'` | тайл двери не объявлен |
+| `door: tile '...' must be solid` | закрытая дверь проходима |
+| `door: open tile '...' must be walkable` | открытая дверь непроходима |
+| `door: tile and open-tile must differ` | закрытый и открытый тайлы совпадают |
+| `door: tile '...' is already a door` | один тайл объявлен дверью дважды |
 | `unterminated map block` | не хватает `}` у блока `map` |
 | `expected: script "<file.lua>"` | после `script` нет имени файла |
 | `only one 'script' directive allowed` | в файле две директивы `script` |

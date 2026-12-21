@@ -3,6 +3,8 @@
 use super::types::{Command, EventArgs, WorldSnapshot};
 use super::vm::{sfx_from_name, BLOCKED_GLOBALS, Script};
 use crate::entity::{Ai, Entity};
+use crate::equipment::{EquipRecipe, EquipSlot, Equipment};
+use crate::inventory::Inventory;
 use crate::map::GameMap;
 use crate::sound::Sfx;
 use crate::tile::{Color, TileDef};
@@ -44,6 +46,21 @@ use crate::tile::{Color, TileDef};
     }
 
     fn snapshot<'a>(player: &'a Entity, ents: &'a [Entity]) -> WorldSnapshot<'a> {
+        // Инвентарь и экипировка нужны для таблиц `world.inventory` и
+        // `world.equipment`; большинству тестов достаточно пустых. Утечка
+        // мала и живёт до конца процесса теста.
+        let inv: &'static Inventory = Box::leak(Box::new(Inventory::new(10)));
+        let eq: &'static Equipment = Box::leak(Box::new(Equipment::new()));
+        snapshot_with(player, ents, inv, eq)
+    }
+
+    /// Снимок мира с переданными инвентарём и экипировкой.
+    fn snapshot_with<'a>(
+        player: &'a Entity,
+        ents: &'a [Entity],
+        inv: &'a Inventory,
+        eq: &'a Equipment,
+    ) -> WorldSnapshot<'a> {
         WorldSnapshot {
             turn: 0,
             width: 3,
@@ -52,6 +69,8 @@ use crate::tile::{Color, TileDef};
             entities: ents,
             items_left: 0,
             hostiles_left: 0,
+            inventory: inv,
+            equipment: eq,
         }
     }
 
@@ -285,4 +304,124 @@ use crate::tile::{Color, TileDef};
         assert_eq!(sfx_from_name("step_wet"), Some(Sfx::StepWet));
         assert_eq!(sfx_from_name("wait"), Some(Sfx::Wait));
         assert_eq!(sfx_from_name("spell"), Some(Sfx::Spell));
+        assert_eq!(sfx_from_name("door"), Some(Sfx::Door));
+    }
+
+    /// Скрипт, который проверяет таблицы инвентаря/экипировки и зелий.
+    const INVENTORY_CHECK: &str = r#"
+        function on_start(world)
+            if type(world.has) ~= 'function' then error('нет world.has') end
+            if type(world.count) ~= 'function' then error('нет world.count') end
+            if type(world.take) ~= 'function' then error('нет world.take') end
+            if type(world.give) ~= 'function' then error('нет world.give') end
+            if type(world.equip) ~= 'function' then error('нет world.equip') end
+            if type(world.unequip) ~= 'function' then error('нет world.unequip') end
+            if type(world.drink) ~= 'function' then error('нет world.drink') end
+            if type(world.open_door) ~= 'function' then error('нет world.open_door') end
+            -- инвентарь: два стека, вместимость 10
+            if world.inventory.capacity ~= 10 then error('плохая вместимость') end
+            if world.inventory.used ~= 2 then error('плохо занято: ' .. world.inventory.used) end
+            if world.inventory.free ~= 8 then error('плохо свободно') end
+            if world.inventory.full then error('пустой инвентарь не должен быть полным') end
+            if #world.inventory.items ~= 2 then error('плохо стеков') end
+            if world.inventory.items[1].name ~= 'Gold' then error('плохой первый стек') end
+            if world.inventory.items[1].count ~= 3 then error('плохой размер стека') end
+            if world.inventory.items[2].tile ~= 'floor' then error('плохой тайл стека') end
+            -- чтение: has/count
+            if not world.has('Gold') then error('Gold должен быть в инвентаре') end
+            if world.has('Elixir') then error('Elixir не должен быть в инвентаре') end
+            if world.count('Gold') ~= 3 then error('count Gold должен быть 3') end
+            if world.count('Elixir') ~= 0 then error('count Elixir должен быть 0') end
+            -- экипировка: надет меч
+            if world.equipment.weapon == nil then error('меч не надет') end
+            if world.equipment.weapon.name ~= 'Sword' then error('плохой меч') end
+            if world.equipment.weapon.atk_bonus ~= 2 then error('плохой бонус атаки') end
+            if world.equipment.armor ~= nil then error('пустой слот брони не nil') end
+            if world.equipment.atk_bonus ~= 2 then error('плохой суммарный бонус') end
+            -- зелья: только лечебные стеки
+            if #world.potions ~= 1 then error('один лечебный стек: ' .. #world.potions) end
+            if world.potions[1].name ~= 'Potion' then error('плохое зелье') end
+            if world.potions[1].heal ~= 5 then error('плохое лечение') end
+            if world.potions[1].count ~= 2 then error('плохое количество зелий') end
+            -- у сущности есть поле heal
+            if world.player.heal ~= 0 then error('у игрока не должно быть лечения') end
+        end
+    "#;
+
+    /// Инвентарь: Gold x3 и Potion x2 (лечебный), надет меч Sword (+2 атк).
+    fn inventory_fixture() -> (Inventory, Equipment) {
+        let mut inv = Inventory::new(10);
+        inv.add("Gold", 4, 3);
+        inv.add("Potion", 0, 2); // тайл 0 = floor в тестовой карте
+        let mut eq = Equipment::new();
+        eq.equip(EquipRecipe {
+            name: "Sword".into(),
+            tile: 3,
+            slot: EquipSlot::Weapon,
+            atk_bonus: 2,
+            def_bonus: 0,
+            hp_bonus: 0,
+        });
+        (inv, eq)
+    }
+
+    #[test]
+    fn world_exposes_inventory_equipment_and_potions() {
+        let (map, tiles) = test_map();
+        let s = Script::new(INVENTORY_CHECK, &map, &tiles).expect("load");
+        let p = dummy_player();
+        // Предмет-зелье на карте: по нему `world.potions` берёт значение heal.
+        let potion = Entity {
+            id: 2,
+            tile: 0,
+            x: 1,
+            y: 2,
+            hp: 1,
+            max_hp: 1,
+            attack: 0,
+            defense: 0,
+            name: "Potion".into(),
+            is_player: false,
+            is_item: true,
+            heal: 5,
+            ai: Ai::Static,
+        };
+        let ents = vec![p.clone(), potion];
+        let (inv, eq) = inventory_fixture();
+        s.fire("on_start", &snapshot_with(&p, &ents, &inv, &eq), &EventArgs::None)
+            .expect("таблицы инвентаря и экипировки");
+    }
+
+    #[test]
+    fn inventory_commands_are_captured() {
+        // Изменяющие вызовы складываются в очередь команд.
+        let (map, tiles) = test_map();
+        let s = Script::new(
+            r#"
+            function on_start(world)
+                world.take('Gold', 1)
+                world.give('Elixir', 2)
+                world.equip('Sword')
+                world.unequip('weapon')
+                world.drink('Potion')
+                world.open_door(3, 4)
+            end
+            "#,
+            &map,
+            &tiles,
+        )
+        .expect("load");
+        let p = dummy_player();
+        let ents = vec![p.clone()];
+        let (inv, eq) = inventory_fixture();
+        s.fire("on_start", &snapshot_with(&p, &ents, &inv, &eq), &EventArgs::None)
+            .expect("handler");
+        let cmds = s.take_commands();
+        assert_eq!(cmds.len(), 6, "ожидалось 6 команд: {:?}", cmds);
+        assert!(matches!(&cmds[0], Command::TakeItem { name, count: 1 } if name == "Gold"));
+        assert!(matches!(&cmds[1], Command::GiveItem { name, count: 2 } if name == "Elixir"));
+        assert!(matches!(&cmds[2], Command::Equip(n) if n == "Sword"));
+        assert!(matches!(&cmds[3], Command::Unequip(s) if s == "weapon"));
+        assert!(matches!(&cmds[4], Command::Drink(n) if n == "Potion"));
+        assert!(matches!(&cmds[5], Command::OpenDoor { x: 3, y: 4 }));
     }

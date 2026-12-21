@@ -45,28 +45,53 @@
 //!
 //! Поля: `turn` (номер хода), `width`/`height` (размер карты),
 //! `player` (таблица игрока), `entities` (список живых сущностей),
-//! `items_left` / `hostiles_left` (сколько осталось собрать/убить).
+//! `items_left` / `hostiles_left` (сколько осталось собрать/убить),
+//! `inventory` (рюкзак), `equipment` (экипировка), `potions` (лечебные стеки).
 //!
 //! Таблица сущности: `id`, `name`, `tile` (имя тайла), `x`, `y`, `hp`,
-//! `max_hp`, `attack`, `defense`, `alive`, `is_player`, `is_item`, `hostile`.
+//! `max_hp`, `attack`, `defense`, `alive`, `is_player`, `is_item`, `hostile`,
+//! `heal` (сколько HP лечит предмет, 0 — не лечебный).
+//!
+//! Таблица `inventory`: `capacity` (вместимость), `used` (занято слотов),
+//! `free` (свободно), `full` (полон ли), `items` — список стеков
+//! `{ name, tile, count }`.
+//!
+//! Таблица `equipment`: поля слотов `weapon`, `armor`, `trinket` —
+//! `{ name, atk_bonus, def_bonus, hp_bonus }` или `nil`, если слот пуст;
+//! плюс суммарные бонусы `atk_bonus`, `def_bonus`, `hp_bonus`.
+//!
+//! Таблица `potions`: список лечебных стеков `{ name, heal, count }`.
 //!
 //! Функции:
 //! * `world.tile(x, y)` — имя тайла в клетке (nil — вне карты);
 //! * `world.walkable(x, y)` — проходима ли клетка;
 //! * `world.say(msg)` — сообщение в игровой журнал;
 //! * `world.sfx(name)` — звук: `step`, `step_soft`, `step_wet`, `pickup`,
-//!   `attack`, `hurt`, `kill`, `victory`, `defeat`, `wait`, `spell`,
+//!   `attack`, `hurt`, `kill`, `victory`, `defeat`, `wait`, `spell`, `door`,
 //!   `menu_move`, `menu_select`;
 //! * `world.spawn(spec)` — создать сущность; `spec` — таблица с полями
 //!   `tile` (имя тайла), `x`, `y` и необязательными `name`, `hp`, `max_hp`,
 //!   `attack`, `defense`, `hostile`, `item`;
 //! * `world.despawn(id)` — убрать сущность по id;
 //! * `world.set_hp(id, hp)`, `world.set_attack(id, v)`,
-//!   `world.set_defense(id, v)` — изменить характеристики сущности.
+//!   `world.set_defense(id, v)` — изменить характеристики сущности;
+//! * `world.has(name)` / `world.count(name)` — есть ли предмет в рюкзаке
+//!   и сколько его (чтение — из снимка, без очереди команд);
+//! * `world.take(name, count)` — убрать предметы из рюкзака;
+//! * `world.give(name, count)` — положить предметы в рюкзак (тайл предмета
+//!   берётся с карты; если инвентарь полон, движок сообщит в журнал);
+//! * `world.equip(name)` / `world.unequip(slot)` — надеть предмет из рюкзака
+//!   и снять предмет из слота (`weapon`, `armor`, `trinket`);
+//! * `world.drink(name)` — выпить лечебный предмет;
+//! * `world.open_door(x, y)` — открыть запертую дверь в клетке ключом
+//!   из рюкзака (см. [`door`](crate::doors)).
 //!
-//! Команды (`say`, `spawn`, `set_hp`, ...) не выполняются мгновенно: они
-//! накапливаются в очереди и применяются движком после возврата обработчика.
-//! Так состояние игры остаётся согласованным даже при ошибках скрипта.
+//! Команды (`say`, `spawn`, `set_hp`, `equip`, `drink`, ...) не выполняются
+//! мгновенно: они накапливаются в очереди и применяются движком после
+//! возврата обработчика. Так состояние игры остаётся согласованным даже при
+//! ошибках скрипта. Практическое следствие: сразу после `world.equip(...)`
+//! снимок (`world.equipment`) ещё показывает старое состояние — бонус виден
+//! со следующего события.
 
 //!
 //! Модуль разбит на: `types` — команды и аргументы событий, `vm` — ядро

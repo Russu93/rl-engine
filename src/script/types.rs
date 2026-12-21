@@ -5,6 +5,8 @@
 //! [`Command`]-ы в очередь, а движок применяет их после возврата обработчика.
 
 use crate::entity::Entity;
+use crate::equipment::Equipment;
+use crate::inventory::Inventory;
 use crate::sound::Sfx;
 
 /// Команда от скрипта к движку.
@@ -28,6 +30,18 @@ pub enum Command {
     SetAttack { id: u32, v: i32 },
     /// Изменить защиту сущности (не меньше 0).
     SetDefense { id: u32, v: i32 },
+    /// Убрать `count` предметов `name` из инвентаря (`world.take`).
+    TakeItem { name: String, count: u32 },
+    /// Положить `count` предметов `name` в инвентарь (`world.give`).
+    GiveItem { name: String, count: u32 },
+    /// Надеть предмет `name` из инвентаря (`world.equip`).
+    Equip(String),
+    /// Снять предмет из слота `slot` (`world.unequip`).
+    Unequip(String),
+    /// Выпить зелье `name` (`world.drink`).
+    Drink(String),
+    /// Открыть запертую дверь в клетке `(x, y)` ключом из инвентаря.
+    OpenDoor { x: i32, y: i32 },
 }
 
 /// Параметры создания сущности из скрипта (результат `world.spawn`).
@@ -98,4 +112,8 @@ pub struct WorldSnapshot<'a> {
     pub items_left: usize,
     /// Сколько враждебных сущностей живо.
     pub hostiles_left: usize,
+    /// Инвентарь игрока (для таблицы `world.inventory`).
+    pub inventory: &'a Inventory,
+    /// Надетая экипировка игрока (для таблицы `world.equipment`).
+    pub equipment: &'a Equipment,
 }

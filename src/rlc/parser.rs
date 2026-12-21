@@ -30,6 +30,7 @@
 //! entity gold   Gold   21 3  item
 //! ```
 
+use crate::doors::{DoorDef, KeyDef};
 use crate::entity::{Ai, Entity};
 use crate::equipment::{EquipRecipe, EquipSlot};
 use crate::game::{GameDef, Victory};
@@ -66,6 +67,8 @@ pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, Str
     let mut map_rows: Option<Vec<String>> = None;
     let mut entities: Vec<Entity> = Vec::new();
     let mut equip: Vec<EquipRecipe> = Vec::new();
+    let mut keys: Vec<KeyDef> = Vec::new();
+    let mut doors: Vec<DoorDef> = Vec::new();
     let mut player_id: Option<u32> = None;
     let mut intro: Vec<String> = Vec::new();
     // Скрипты могут быть несколькими (модульность): файлы склеиваются в один
@@ -197,7 +200,7 @@ pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, Str
             }
             "entity" => {
                 // Сущность на карте. id присваивается по порядку (1-based).
-                let (e, is_player, recipe) =
+                let (e, is_player, recipe, key) =
                     parse_entity(&tokens, entities.len() as u32 + 1, &tiles)?;
                 // Запоминаем id игрока (должен быть ровно один).
                 if is_player {
@@ -207,7 +210,31 @@ pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, Str
                 if let Some(r) = recipe {
                     equip.push(r);
                 }
+                // Предмет-ключ заводит описание ключа (замок -> имя предмета).
+                if let Some(k) = key {
+                    keys.push(k);
+                }
                 entities.push(e);
+            }
+            "door" => {
+                // door <замок> <тайл> <открытый-тайл> — запертая дверь.
+                // Тайлы должны быть уже объявлены выше в файле.
+                if tokens.len() < 4 {
+                    return Err("door: expected: door <lock> <tile> <open-tile>".into());
+                }
+                let lock = tokens[1].clone();
+                if lock.is_empty() {
+                    return Err("door: lock name must not be empty".into());
+                }
+                let tile = resolve_tile(&tokens[2], &tiles)
+                    .ok_or_else(|| format!("door: unknown tile '{}'", tokens[2]))?;
+                let open_tile = resolve_tile(&tokens[3], &tiles)
+                    .ok_or_else(|| format!("door: unknown open tile '{}'", tokens[3]))?;
+                doors.push(DoorDef {
+                    lock,
+                    tile,
+                    open_tile,
+                });
             }
             other => {
                 return Err(format!("unknown directive '{}'", other));
@@ -223,6 +250,25 @@ pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, Str
         return Err("no tiles defined".into());
     }
     let player_id = player_id.ok_or("no entity marked 'player'")?;
+
+    // Двери: закрытый тайл должен быть непроходимым, открытый — проходимым;
+    // один тайл не может быть дверью с двумя разными замками.
+    for (i, d) in doors.iter().enumerate() {
+        if d.tile == d.open_tile {
+            return Err("door: tile and open-tile must differ".into());
+        }
+        let closed = &tiles[d.tile as usize];
+        let open = &tiles[d.open_tile as usize];
+        if closed.walkable {
+            return Err(format!("door: tile '{}' must be solid", closed.name));
+        }
+        if !open.walkable {
+            return Err(format!("door: open tile '{}' must be walkable", open.name));
+        }
+        if doors[..i].iter().any(|o| o.tile == d.tile) {
+            return Err(format!("door: tile '{}' is already a door", closed.name));
+        }
+    }
 
     // Строим карту из ASCII-строк и приводим её к объявленному размеру.
     let map = GameMap::from_rows(&map_rows, &tiles);
@@ -253,6 +299,8 @@ pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, Str
         script,
         theme,
         equip,
+        keys,
+        doors,
     })
 }
 
@@ -317,7 +365,8 @@ fn resolve_tile(s: &str, tiles: &[TileDef]) -> Option<u16> {
 /// Разбирает директиву `entity <тайл> <имя> <x> <y> [флаги...]`.
 ///
 /// Возвращает сущность, признак «это игрок» (чтобы вызывающий код запомнил
-/// `player_id`) и, если сущность экипируема (`equip slot <слот>`), её рецепт.
+/// `player_id`), рецепт экипировки (`equip slot <слот>`) и описание ключа
+/// (`key <замок>`), если они заданы.
 ///
 /// У экипируемого предмета флаги `atk`/`def`/`hp` — это **бонусы** рецепта, а не
 /// характеристики сущности: у предмета-экипируемого на карте атака/защита не
@@ -326,10 +375,10 @@ fn parse_entity(
     tokens: &[String],
     id: u32,
     tiles: &[TileDef],
-) -> Result<(Entity, bool, Option<EquipRecipe>), String> {
+) -> Result<(Entity, bool, Option<EquipRecipe>, Option<KeyDef>), String> {
     if tokens.len() < 5 {
         return Err(
-            "entity: expected: entity <tile_id|tile_name> <name> <x> <y> [hp N] [atk N] [def N] [player] [item] [hostile] [heal N] [equip slot <weapon|armor|trinket>]"
+            "entity: expected: entity <tile_id|tile_name> <name> <x> <y> [hp N] [atk N] [def N] [player] [item] [hostile] [heal N] [key <lock>] [equip slot <weapon|armor|trinket>]"
                 .into(),
         );
     }
@@ -354,6 +403,7 @@ fn parse_entity(
     let mut is_player = false;
     let mut is_item = false;
     let mut heal_val: Option<i32> = None;
+    let mut key_lock: Option<String> = None;
     let mut ai = Ai::Static;
     let mut is_equip = false;
     let mut equip_slot: Option<EquipSlot> = None;
@@ -417,6 +467,17 @@ fn parse_entity(
                 heal_val = Some(v);
                 k += 2;
             }
+            "key" => {
+                let lock = tokens
+                    .get(k + 1)
+                    .ok_or("entity: key needs a lock name")?
+                    .clone();
+                if lock.is_empty() {
+                    return Err("entity: key lock must not be empty".into());
+                }
+                key_lock = Some(lock);
+                k += 2;
+            }
             "equip" => {
                 is_equip = true;
                 k += 1;
@@ -460,6 +521,15 @@ fn parse_entity(
     }
     let heal = heal_val.unwrap_or(0);
 
+    // Ключ — тоже только подбираемый предмет.
+    if key_lock.is_some() && !is_item {
+        return Err("entity: 'key' requires the 'item' flag".into());
+    }
+    let key_def = key_lock.map(|lock| KeyDef {
+        name: name.clone(),
+        lock,
+    });
+
     // Характеристики сущности: у экипируемого предмета атаки/защиты нет.
     let (hp, max_hp, attack, defense) = if recipe.is_some() {
         (1, 1, 0, 0)
@@ -484,7 +554,7 @@ fn parse_entity(
         heal,
         ai,
     };
-    Ok((e, is_player, recipe))
+    Ok((e, is_player, recipe, key_def))
 }
 
 /// Разбивает строку на токены по пробелам, уважая двойные кавычки.
@@ -828,5 +898,108 @@ mod tests {
         negative.push("entity goblin Goblin 2 1 item heal -3".into());
         let err = parse(&negative.join("\n")).expect_err("heal < 0 должен падать");
         assert!(err.contains("negative"), "непонятная ошибка: {}", err);
+    }
+
+    /// Карта с запертой дверью: `#@k+..` — ключ в (2,1), дверь в (3,1).
+    fn door_test_src() -> String {
+        [
+            "game \"Door test\"",
+            "size 7 3",
+            "tile floor . gray walk see",
+            "tile wall  # dark_gray solid opaque",
+            "tile hero  @ yellow walk see",
+            "tile door  + brown solid opaque",
+            "tile open  / light_gray walk see",
+            "tile key   k gold walk see",
+            "map {",
+            "\"#######\"",
+            "\"#@k+..#\"",
+            "\"#######\"",
+            "}",
+            "entity hero Hero 1 1 hp 10 atk 3 def 1 player",
+            "entity key RedKey 2 1 item key red",
+            "door red door open",
+        ]
+        .join("\n")
+    }
+
+    #[test]
+    fn door_directive_and_key_flag_parse() {
+        // Директива `door` и флаг `key` заводят описания в GameDef.
+        let def = parse(&door_test_src()).expect("parse");
+        assert_eq!(def.doors.len(), 1);
+        assert_eq!(def.doors[0].lock, "red");
+        assert_eq!(def.doors[0].tile, 3, "тайл закрытой двери");
+        assert_eq!(def.doors[0].open_tile, 4, "тайл открытой двери");
+        assert_eq!(def.keys.len(), 1);
+        assert_eq!(def.keys[0].name, "RedKey");
+        assert_eq!(def.keys[0].lock, "red");
+        // Ключ — подбираемый предмет.
+        let key = def.entities.iter().find(|e| e.name == "RedKey").unwrap();
+        assert!(key.is_item);
+        // Игра без дверей и ключей.
+        let plain = door_test_src()
+            .replace("entity key RedKey 2 1 item key red\n", "")
+            .replace("door red door open", "");
+        let def2 = parse(&plain).expect("parse без ключей");
+        assert!(def2.keys.is_empty());
+        assert!(def2.doors.is_empty());
+    }
+
+    #[test]
+    fn door_validation() {
+        let base = door_test_src();
+        // Закрытая дверь должна быть непроходимой.
+        let bad = base.replace("tile door  + brown solid opaque", "tile door  + brown walk opaque");
+        let err = parse(&bad).expect_err("проходимая дверь должна падать");
+        assert!(err.contains("must be solid"), "непонятная ошибка: {}", err);
+        // Открытая дверь должна быть проходимой.
+        let bad = base.replace("tile open  / light_gray walk see", "tile open  / light_gray solid see");
+        let err = parse(&bad).expect_err("непроходимая открытая дверь должна падать");
+        assert!(err.contains("must be walkable"), "непонятная ошибка: {}", err);
+        // Тайлы двери должны различаться (закрытая = открытая).
+        let bad = base.replace("door red door open", "door red 3 3");
+        let err = parse(&bad).expect_err("одинаковые тайлы двери должны падать");
+        assert!(err.contains("must differ"), "непонятная ошибка: {}", err);
+        // Один тайл — только одна дверь.
+        let bad = base.replace("door red door open", "door red door open\ndoor blue door open");
+        let err = parse(&bad).expect_err("двойное объявление двери должно падать");
+        assert!(err.contains("already a door"), "непонятная ошибка: {}", err);
+        // Неизвестный тайл.
+        let bad = base.replace("door red door open", "door red door chest");
+        let err = parse(&bad).expect_err("неизвестный тайл должен падать");
+        assert!(err.contains("unknown"), "непонятная ошибка: {}", err);
+        // Недостаточно аргументов.
+        let bad = base.replace("door red door open", "door red door");
+        let err = parse(&bad).expect_err("дверь без открытого тайла должна падать");
+        assert!(err.contains("door:"), "непонятная ошибка: {}", err);
+    }
+
+    #[test]
+    fn key_requires_item_flag() {
+        // `key` — только у подбираемого предмета.
+        let src = [
+            "game \"Key test\"",
+            "size 5 3",
+            "tile floor . gray walk see",
+            "tile wall  # dark_gray solid opaque",
+            "tile hero  @ yellow walk see",
+            "tile goblin g red walk see",
+            "map {",
+            "\"#####\"",
+            "\"#@.g#\"",
+            "\"#####\"",
+            "}",
+            "entity hero Hero 1 1 hp 10 atk 3 def 1 player",
+            "entity goblin Goblin 2 1 key red",
+        ]
+        .join("\n");
+        let err = parse(&src).expect_err("key без item должен падать");
+        assert!(err.contains("item"), "непонятная ошибка: {}", err);
+
+        // `key` без имени замка.
+        let src2 = src.replace("entity goblin Goblin 2 1 key red", "entity goblin Goblin 2 1 item key");
+        let err = parse(&src2).expect_err("key без замка должен падать");
+        assert!(err.contains("lock"), "непонятная ошибка: {}", err);
     }
 }

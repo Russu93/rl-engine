@@ -7,6 +7,7 @@
 //! симуляция — в модуле `sim` этого пакета.
 
 use crate::entity::{Ai, Entity};
+use crate::doors::{DoorDef, KeyDef};
 use crate::equipment::{EquipRecipe, EquipSlot, Equipment};
 use crate::fov;
 use crate::inventory::{Inventory, DEFAULT_SLOTS};
@@ -104,6 +105,15 @@ pub struct GameDef {
     /// именем, лежит ли он на карте или уже в инвентаре. Пустой список — в игре
     /// нет экипируемых предметов.
     pub equip: Vec<EquipRecipe>,
+    /// Описания предметов-ключей (сущности с флагом `key <замок>` в `.rgl`).
+    ///
+    /// Ключ привязан к имени предмета: подойдёт любой предмет с этим именем
+    /// из инвентаря. Пустой список — в игре нет ключей.
+    pub keys: Vec<KeyDef>,
+    /// Запертые двери (директивы `door <замок> <тайл> <открытый-тайл>`).
+    ///
+    /// Пустой список — в игре нет дверей.
+    pub doors: Vec<DoorDef>,
 }
 
 /// Изменяемое состояние игры.
@@ -390,6 +400,72 @@ impl Game {
         true
     }
 
+    /// Замок, который открывает предмет с именем `name` (`None` — не ключ).
+    pub fn key_lock(&self, name: &str) -> Option<&str> {
+        self.def
+            .keys
+            .iter()
+            .find(|k| k.name == name)
+            .map(|k| k.lock.as_str())
+    }
+
+    /// Дверь в клетке `(x, y)`, если эта клетка — запертая дверь.
+    ///
+    /// Уже открытая дверь — это обычный тайл, поэтому `None`. Вне границ карты
+    /// дверей нет: `tile_at` вернул бы нулевой тайл, а он может быть дверью.
+    pub fn door_at(&self, x: i32, y: i32) -> Option<&DoorDef> {
+        if !self.def.map.in_bounds(x, y) {
+            return None;
+        }
+        let tile = self.def.map.tile_at(x, y);
+        self.def.doors.iter().find(|d| d.tile == tile)
+    }
+
+    /// Есть ли в инвентаре ключ от замка `lock`.
+    pub fn has_key_for(&self, lock: &str) -> bool {
+        self.def
+            .keys
+            .iter()
+            .any(|k| k.lock == lock && self.inventory.has(&k.name))
+    }
+
+    /// Имя ключа из инвентаря, который открывает замок `lock`.
+    ///
+    /// Если подходящих ключей несколько, берётся первый по порядку описания.
+    fn key_name_for_lock(&self, lock: &str) -> Option<String> {
+        self.def
+            .keys
+            .iter()
+            .find(|k| k.lock == lock && self.inventory.has(&k.name))
+            .map(|k| k.name.clone())
+    }
+
+    /// Пытается открыть запертую дверь в клетке `(x, y)`.
+    ///
+    /// Если клетка — дверь и в инвентаре есть ключ от её замка, клетка
+    /// превращается в тайл открытой двери, а один ключ расходуется. Иначе
+    /// в журнал пишется, что дверь заперта. Возвращает `true`, если дверь
+    /// открыта.
+    pub fn open_door(&mut self, x: i32, y: i32) -> bool {
+        let Some(door) = self.door_at(x, y).cloned() else {
+            return false;
+        };
+        let Some(key) = self.key_name_for_lock(&door.lock) else {
+            // Ключа нет: подсказываем, какой ключ подошёл бы (если он есть в игре).
+            match self.def.keys.iter().find(|k| k.lock == door.lock) {
+                Some(k) => self.log_msg(format!("Дверь заперта. Нужен ключ «{}».", k.name)),
+                None => self.log_msg(format!("Дверь заперта (замок «{}»).", door.lock)),
+            }
+            return false;
+        };
+        // Тратим ключ и превращаем клетку в открытую дверь.
+        self.inventory.remove(&key, 1);
+        self.def.map.set(x, y, door.open_tile);
+        self.log_msg(format!("Дверь открыта ключом «{}».", key));
+        self.sfx.push(Sfx::Door);
+        true
+    }
+
     /// Пересчитывает видимость и исследованные клетки от точки `(px, py)`.
     ///
     /// Все newly видимые клетки добавляются в [`explored`](Game::explored)
@@ -474,6 +550,8 @@ impl Game {
             entities: &self.def.entities,
             items_left: self.remaining_items(),
             hostiles_left: self.remaining_hostiles(),
+            inventory: &self.inventory,
+            equipment: &self.equipment,
         };
         let result = {
             let scr = self.script.as_ref().expect("проверено выше");
@@ -549,6 +627,44 @@ impl Game {
                 }
             }
             script::Command::Spawn(spec) => self.spawn_entity(spec),
+            // --- API инвентаря, экипировки и зелий из скрипта ---
+            script::Command::TakeItem { name, count } => {
+                let took = self.inventory.remove(&name, count);
+                if took == 0 {
+                    self.log_msg(format!("Скрипт: «{}» нет в инвентаре.", name));
+                }
+            }
+            script::Command::GiveItem { name, count } => {
+                // Тайл предмета берём с карты: у предмета-сущности с таким
+                // именем он уже объявлен. Нет такого предмета — тайл 0.
+                let tile = self
+                    .def
+                    .entities
+                    .iter()
+                    .find(|e| e.name == name)
+                    .map_or(0, |e| e.tile);
+                let added = self.inventory.add(&name, tile, count);
+                if added == 0 {
+                    self.log_msg(format!("Скрипт: инвентарь полон, «{}» не помещается.", name));
+                }
+            }
+            script::Command::Equip(name) => {
+                self.equip_item(&name);
+            }
+            script::Command::Unequip(slot) => {
+                match EquipSlot::by_name(&slot) {
+                    Some(s) => {
+                        self.unequip_slot(s);
+                    }
+                    None => self.log_msg(format!("Скрипт: неизвестный слот '{}'.", slot)),
+                }
+            }
+            script::Command::Drink(name) => {
+                self.drink_potion(&name);
+            }
+            script::Command::OpenDoor { x, y } => {
+                self.open_door(x, y);
+            }
         }
         // Скрипт мог изменить количество предметов/врагов: пересчитываем
         // счётчики HUD, чтобы прогресс-бары не разъезжались.
@@ -719,6 +835,13 @@ impl Game {
         // Толчок в врага = атака (перемещения не происходит).
         if let Some(ti) = self.creature_at(nx, ny) {
             self.attack(pi, ti);
+            return;
+        }
+        // Запертая дверь: открываем подходящим ключом (или сообщаем, что заперто).
+        // Открытие — действие хода: герой остаётся на месте, дверь становится
+        // проходимой, войти можно следующий ход.
+        if self.door_at(nx, ny).is_some() {
+            self.open_door(nx, ny);
             return;
         }
         // Если клетка проходима — перемещаемся и подбираем предмет.

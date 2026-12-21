@@ -8,6 +8,8 @@
 
 use super::types::{Command, EventArgs, SpawnSpec, WorldSnapshot};
 use crate::entity::{Ai, Entity};
+use crate::equipment::{EquipSlot, Equipment};
+use crate::inventory::Inventory;
 use crate::map::GameMap;
 use crate::sound::Sfx;
 use crate::tile::TileDef;
@@ -60,6 +62,13 @@ pub struct Script {
     f_set_hp: Function,
     f_set_attack: Function,
     f_set_defense: Function,
+    // API инвентаря, экипировки и зелий (тоже через очередь команд).
+    f_take: Function,
+    f_give: Function,
+    f_equip: Function,
+    f_unequip: Function,
+    f_drink: Function,
+    f_open_door: Function,
 }
 
 // Ручной `Debug`: внутренняя VM Lua не реализует `Debug`, а для отладки
@@ -222,6 +231,68 @@ impl Script {
             .map_err(|e| format!("регистрация world.set_defense: {}", e))?
         };
 
+        // --- world.take(name, count): убрать предметы из инвентаря ---
+        // Чтение (`world.has`/`world.count`) делается прямо из снимка мира в
+        // `build_world`, поэтому здесь только изменяющие команды.
+        let f_take = {
+            let c = Rc::clone(&commands);
+            lua.create_function(move |_lua, (name, count): (String, u32)| {
+                c.borrow_mut().push(Command::TakeItem { name, count });
+                Ok(())
+            })
+            .map_err(|e| format!("регистрация world.take: {}", e))?
+        };
+
+        // --- world.give(name, count): положить предметы в инвентарь ---
+        let f_give = {
+            let c = Rc::clone(&commands);
+            lua.create_function(move |_lua, (name, count): (String, u32)| {
+                c.borrow_mut().push(Command::GiveItem { name, count });
+                Ok(())
+            })
+            .map_err(|e| format!("регистрация world.give: {}", e))?
+        };
+
+        // --- world.equip(name): надеть предмет из инвентаря ---
+        let f_equip = {
+            let c = Rc::clone(&commands);
+            lua.create_function(move |_lua, name: String| {
+                c.borrow_mut().push(Command::Equip(name));
+                Ok(())
+            })
+            .map_err(|e| format!("регистрация world.equip: {}", e))?
+        };
+
+        // --- world.unequip(slot): снять предмет из слота ---
+        let f_unequip = {
+            let c = Rc::clone(&commands);
+            lua.create_function(move |_lua, slot: String| {
+                c.borrow_mut().push(Command::Unequip(slot));
+                Ok(())
+            })
+            .map_err(|e| format!("регистрация world.unequip: {}", e))?
+        };
+
+        // --- world.drink(name): выпить зелье ---
+        let f_drink = {
+            let c = Rc::clone(&commands);
+            lua.create_function(move |_lua, name: String| {
+                c.borrow_mut().push(Command::Drink(name));
+                Ok(())
+            })
+            .map_err(|e| format!("регистрация world.drink: {}", e))?
+        };
+
+        // --- world.open_door(x, y): открыть запертую дверь ключом ---
+        let f_open_door = {
+            let c = Rc::clone(&commands);
+            lua.create_function(move |_lua, (x, y): (i32, i32)| {
+                c.borrow_mut().push(Command::OpenDoor { x, y });
+                Ok(())
+            })
+            .map_err(|e| format!("регистрация world.open_door: {}", e))?
+        };
+
         let script = Script {
             lua,
             commands,
@@ -236,6 +307,12 @@ impl Script {
             f_set_hp,
             f_set_attack,
             f_set_defense,
+            f_take,
+            f_give,
+            f_equip,
+            f_unequip,
+            f_drink,
+            f_open_door,
         };
 
         // Хук безопасности ставим ДО выполнения исходника: бесконечный цикл
@@ -368,6 +445,60 @@ impl Script {
         }
         world.set("entities", ents)?;
 
+        // Инвентарь: слоты, вместимость и список стеков предметов.
+        world.set("inventory", self.inventory_table(snap.inventory)?)?;
+
+        // Экипировка: надетые предметы по слотам и суммарные бонусы.
+        world.set("equipment", self.equipment_table(snap.equipment)?)?;
+
+        // Лечебные стеки инвентаря: { name, heal, count }.
+        let potions = lua.create_table()?;
+        let mut idx: i32 = 1;
+        for item in snap.inventory.items() {
+            let heal = snap
+                .entities
+                .iter()
+                .find(|e| e.is_item && e.name == item.name)
+                .map_or(0, |e| e.heal);
+            if heal <= 0 {
+                continue; // не лечебный предмет
+            }
+            let t = lua.create_table()?;
+            t.set("name", item.name.as_str())?;
+            t.set("heal", heal)?;
+            t.set("count", item.count)?;
+            potions.set(idx, t)?;
+            idx += 1;
+        }
+        world.set("potions", potions)?;
+
+        // world.has(name) / world.count(name): чтение инвентаря из снимка.
+        // Lua-функция обязана быть 'static, поэтому стеки инвентаря копируются
+        // в `Rc` (стеков не больше `capacity`, копия дешёвая).
+        {
+            let stacks: Rc<Vec<(String, u32)>> = Rc::new(
+                snap.inventory
+                    .items()
+                    .iter()
+                    .map(|i| (i.name.clone(), i.count))
+                    .collect(),
+            );
+            let has = Rc::clone(&stacks);
+            world.set(
+                "has",
+                self.lua.create_function(move |_lua, name: String| {
+                    Ok(has.iter().any(|(n, _)| *n == name))
+                })?,
+            )?;
+            let count = Rc::clone(&stacks);
+            world.set(
+                "count",
+                self.lua.create_function(move |_lua, name: String| {
+                    Ok(count.iter().filter(|(n, _)| *n == name).map(|(_, c)| *c).sum::<u32>())
+                })?,
+            )?;
+        }
+
         // Функции API (статические; clone — дешёвая ссылка на Lua-значение).
         world.set("tile", self.f_tile.clone())?;
         world.set("walkable", self.f_walkable.clone())?;
@@ -378,7 +509,58 @@ impl Script {
         world.set("set_hp", self.f_set_hp.clone())?;
         world.set("set_attack", self.f_set_attack.clone())?;
         world.set("set_defense", self.f_set_defense.clone())?;
+        world.set("take", self.f_take.clone())?;
+        world.set("give", self.f_give.clone())?;
+        world.set("equip", self.f_equip.clone())?;
+        world.set("unequip", self.f_unequip.clone())?;
+        world.set("drink", self.f_drink.clone())?;
+        world.set("open_door", self.f_open_door.clone())?;
         Ok(world)
+    }
+
+    /// Таблица `world.inventory`: слоты, вместимость и стеки предметов.
+    fn inventory_table(&self, inv: &Inventory) -> mlua::Result<Table> {
+        let lua = &self.lua;
+        let t = lua.create_table()?;
+        t.set("capacity", inv.capacity())?;
+        t.set("used", inv.len())?;
+        t.set("free", inv.capacity().saturating_sub(inv.len()))?;
+        t.set("full", inv.is_full())?;
+        let items = lua.create_table()?;
+        for (i, item) in inv.items().iter().enumerate() {
+            let s = lua.create_table()?;
+            s.set("name", item.name.as_str())?;
+            s.set("tile", self.tile_names.get(item.tile as usize).cloned().unwrap_or_default())?;
+            s.set("count", item.count)?;
+            items.set(i as i32 + 1, s)?;
+        }
+        t.set("items", items)?;
+        Ok(t)
+    }
+
+    /// Таблица `world.equipment`: надетые предметы и суммарные бонусы.
+    ///
+    /// Пустой слот — `nil`. Имена слотов: `weapon`, `armor`, `trinket`.
+    fn equipment_table(&self, eq: &Equipment) -> mlua::Result<Table> {
+        let lua = &self.lua;
+        let t = lua.create_table()?;
+        for slot in [EquipSlot::Weapon, EquipSlot::Armor, EquipSlot::Trinket] {
+            match eq.worn(slot) {
+                Some(r) => {
+                    let s = lua.create_table()?;
+                    s.set("name", r.name.as_str())?;
+                    s.set("atk_bonus", r.atk_bonus)?;
+                    s.set("def_bonus", r.def_bonus)?;
+                    s.set("hp_bonus", r.hp_bonus)?;
+                    t.set(slot.as_str(), s)?;
+                }
+                None => t.set(slot.as_str(), mlua::Value::Nil)?,
+            }
+        }
+        t.set("atk_bonus", eq.atk_bonus())?;
+        t.set("def_bonus", eq.def_bonus())?;
+        t.set("hp_bonus", eq.hp_bonus())?;
+        Ok(t)
     }
 
     /// Превращает сущность в Lua-таблицу.
@@ -400,6 +582,7 @@ impl Script {
         t.set("is_player", e.is_player)?;
         t.set("is_item", e.is_item)?;
         t.set("hostile", e.ai == Ai::Hostile)?;
+        t.set("heal", e.heal)?;
         Ok(t)
     }
 }
@@ -419,6 +602,7 @@ pub fn sfx_from_name(name: &str) -> Option<Sfx> {
         "defeat" => Some(Sfx::Defeat),
         "wait" => Some(Sfx::Wait),
         "spell" => Some(Sfx::Spell),
+        "door" => Some(Sfx::Door),
         "menu_move" => Some(Sfx::MenuMove),
         "menu_select" => Some(Sfx::MenuSelect),
         _ => None,

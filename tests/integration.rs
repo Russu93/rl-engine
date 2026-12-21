@@ -192,6 +192,157 @@ fn equip_demo_picks_up_and_wears_gear() {
 }
 
 #[test]
+fn door_demo_opens_locked_doors_with_keys() {
+    // Пример ключей и дверей: цепочка из двух замков проходит целиком —
+    // RedKey открывает первую дверь, BlueKey за ней вторую.
+    let path = format!("{}/examples/door_demo.rgl", env!("CARGO_MANIFEST_DIR"));
+    let src = std::fs::read_to_string(&path).expect("read door demo");
+    let def = parser::parse(&src).expect("parse door demo");
+    assert_eq!(def.name, "Door Demo");
+    assert_eq!(def.doors.len(), 2, "две двери в примере");
+    assert_eq!(def.keys.len(), 2, "два ключа в примере");
+
+    // Round-trip pack/unpack сохраняет двери и ключи.
+    let bytes = rl_engine::pack::pack(&def);
+    let back = rl_engine::pack::unpack(&bytes).expect("unpack");
+    assert_eq!(back.doors.len(), 2);
+    assert_eq!(back.doors[0].lock, "red");
+    assert_eq!(back.keys[0].name, "RedKey");
+    assert_eq!(back.keys[0].lock, "red");
+
+    // Маршрут: RedKey (3,5) -> дверь red (8,5) -> BlueKey (12,6) -> дверь
+    // blue (19,5). Каждая дверь открывается упором с подходящим ключом.
+    let mut game = Game::new(def);
+    let closed = game.def.map.tile_at(8, 5); // тайл закрытой двери red
+    let open = game.def.tiles.iter().position(|t| t.name == "door_b").unwrap() as u16;
+
+    // (2,3) -> (3,5): подбираем RedKey.
+    for dir in [Input::Down, Input::Down, Input::Right] {
+        game.step(dir);
+    }
+    assert!(game.inventory().has("RedKey"), "RedKey должен быть подобран");
+
+    // (3,5) -> (7,5): подходим к первой двери.
+    for _ in 0..4 {
+        game.step(Input::Right);
+    }
+    assert_eq!(game.def.map.tile_at(8, 5), closed, "дверь red ещё закрыта");
+    game.step(Input::Right); // упор в дверь: RedKey тратится, дверь открывается
+    assert_eq!(game.def.map.tile_at(8, 5), open, "дверь red открылась");
+    assert!(!game.inventory().has("RedKey"), "ключ потрачен");
+
+    // Входим в (8,5) и идём к BlueKey в (12,6).
+    for dir in [
+        Input::Right, Input::Right, Input::Right, Input::Right, Input::Right,
+        Input::Down,
+    ] {
+        game.step(dir);
+    }
+    assert!(game.inventory().has("BlueKey"), "BlueKey должен быть подобран");
+
+    // Возвращаемся в ряд y=5 и открываем вторую дверь (19,5).
+    game.step(Input::Up);
+    for _ in 0..7 {
+        game.step(Input::Right); // 6 шагов до (18,5), 7-й — упор в дверь
+    }
+    assert_eq!(game.def.map.tile_at(19, 5), open, "дверь blue открылась");
+    assert!(!game.inventory().has("BlueKey"), "второй ключ потрачен");
+
+    // Открытые клетки больше не считаются запертыми дверями: проход свободен.
+    assert!(game.door_at(8, 5).is_none(), "первая дверь открыта");
+    assert!(game.door_at(19, 5).is_none(), "вторая дверь открыта");
+    assert!(game.player().hp > 0, "герой должен остаться жив");
+}
+
+#[test]
+fn inventory_script_demo_uses_lua_inventory_api() {
+    // Пример скрипта с рюкзаком: Lua читает инвентарь/экипировку/зелья и
+    // действует командами (equip, drink, give, open_door) без ошибок.
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let src = std::fs::read_to_string(base.join("inventory_script_demo.rgl")).expect("read rgl");
+    let def = parser::parse_with_base(&src, Some(base.as_path())).expect("parse rgl");
+    assert_eq!(def.name, "Inventory Script Demo");
+    assert!(def.script.is_some(), "Lua-скрипт должен подключиться");
+    assert_eq!(def.doors.len(), 2, "две запертые двери");
+    assert_eq!(def.equip.len(), 1, "экипируемый меч");
+
+    let mut game = Game::new(def);
+    assert!(
+        game.log.iter().any(|m| m.contains("Скрипт активен")),
+        "on_start не сработал: {:?}",
+        game.log
+    );
+
+    // Клавиши скрипта ([i] рюкзак, [o] дверь, [u] снятие оружия) не должны падать.
+    for key in ['i', 'o', 'u'] {
+        game.on_key(Input::Char(key));
+    }
+
+    // Маршрут: 4 шага вниз (золото, зелье, меч) → наверх к ключу → вправо,
+    // упор в первую дверь (скрипт не открывает её сам — открываем [o]).
+    for _ in 0..4 {
+        game.step(Input::Down);
+    }
+    // (3,6) -> (3,4) -> ключ RedKey в (5,4) -> упор в дверь (7,4).
+    for dir in [
+        Input::Up, Input::Up, Input::Right, Input::Right, Input::Right,
+    ] {
+        game.step(dir);
+    }
+    assert!(game.inventory().has("RedKey"), "ключ должен быть подобран");
+    // Скрипт надевает меч командой world.equip — бонус атаки применён.
+    assert!(
+        game.equipment().is_worn(rl_engine::equipment::EquipSlot::Weapon),
+        "скрипт должен надеть меч: {:?}",
+        game.log
+    );
+    assert!(game.player().attack >= 6, "бонус меча должен расти: {:?}", game.log);
+
+    // [o] — скрипт пробует открыть дверь справа: world.open_door тратит ключ.
+    game.on_key(Input::Char('o'));
+    let door_b = game
+        .def
+        .tiles
+        .iter()
+        .position(|t| t.name == "door_b")
+        .expect("тайл door_b объявлен");
+    assert_eq!(
+        game.def.map.tile_at(7, 4) as usize,
+        door_b,
+        "дверь red должна открыться: {:?}",
+        game.log
+    );
+    assert!(!game.inventory().has("RedKey"), "ключ потрачен на дверь");
+
+    // Проходим в зону B и убиваем скелета: за убийство скрипт выдаёт кость.
+    for dir in [
+        Input::Right, Input::Right, Input::Right, Input::Right, Input::Down,
+    ] {
+        game.step(dir);
+        if game.over {
+            break;
+        }
+    }
+    assert!(
+        game.inventory().has("Bone"),
+        "world.give должен положить кость в рюкзак: {:?}",
+        game.log
+    );
+    let errors: Vec<&String> = game
+        .log
+        .iter()
+        .filter(|m| m.contains("Ошибка скрипта") || m.contains("Скрипт не загружен"))
+        .collect();
+    assert!(errors.is_empty(), "ошибки Lua-скрипта: {:?}", errors);
+    // Скрипт хотя бы раз сообщал про рюкзак.
+    assert!(
+        game.log.iter().any(|m| m.contains("Рюкзак")),
+        "inv_report не отработал: {:?}",
+        game.log
+    );
+}
+
+#[test]
 fn hollow_depths_parses_packs_and_runs_lua_without_errors() {
     // Большая игра-пример: 96x44, пять зон, 50 сущностей и Lua-логика.
     let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");

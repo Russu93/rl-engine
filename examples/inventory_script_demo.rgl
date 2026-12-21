@@ -1,0 +1,73 @@
+# inventory_script_demo.rgl — скрипт, который управляет рюкзаком (волна 2, пункт 19)
+#
+# Запустить из исходника:  rlc run   examples/inventory_script_demo.rgl
+# Собрать бинарник:        rlc build examples/inventory_script_demo.rgl -o inventory_script_demo
+# Проверить:               rlc check examples/inventory_script_demo.rgl
+#
+# Что показывает этот пример (вместе с inventory_script_demo.lua):
+#   * `world.inventory` — слоты, вместимость и стеки предметов;
+#   * `world.has(name)` / `world.count(name)` — есть ли предмет и сколько;
+#   * `world.equip(name)` / `world.unequip(slot)` — надеть и снять предмет;
+#   * `world.equipment` — надетые предметы и суммарные бонусы;
+#   * `world.potions` — лечебные стеки: скрипт сам пьёт зелье на малом HP;
+#   * `world.give(name, count)` / `world.take(name, count)` — выдать предмет
+#     за убийство и убрать лишний;
+#   * `world.open_door(x, y)` — открыть запертую дверь ключом из инвентаря;
+#   * клавиши: [i] — рюкзак, [o] — открыть дверь справа, [u] — снять оружие.
+
+game "Inventory Script Demo"
+size 24 9
+vision 8
+victory kill
+
+msg "Три зоны, две запертые двери и скрипт, который следит за рюкзаком."
+msg "[i] — содержимое рюкзака, [o] — открыть дверь справа, [u] — снять оружие."
+msg "Скрипт сам выпьет зелье, если HP упадёт до 5."
+
+tile floor  .  gray        walk see
+tile wall   #  dark_gray   solid opaque
+tile hero   @  yellow      walk see
+tile door   +  brown       solid opaque
+tile door2  =  orange      solid opaque
+tile door_b %  light_gray  walk see
+tile sword  /  light_gray  walk see
+tile key    k  gold        walk see
+tile bone   b  white       walk see
+tile potion !  magenta     walk see
+tile skeleton s  red       walk see
+tile gold   $  gold        walk see
+
+map {
+"########################"
+"#......#.....#.........#"
+"#..@...#.....#....s....#"
+"#..$...#.....#.........#"
+"#....k.+.....=.........#"
+"#..!...#..s..#.........#"
+"#../...#..k..#....$....#"
+"#......#.....#.........#"
+"########################"
+}
+
+entity hero Hero 3 2 hp 12 atk 4 def 1 player
+
+# Предметы зоны A (x 1..6): герой, золото, зелье, меч и ключ от первой двери.
+entity gold     Gold    3 3 item
+entity potion   Potion  3 5 item heal 5
+entity sword    Sword   3 6 item equip slot weapon atk 2
+entity key      RedKey  5 4 item key red
+
+# Зона B (x 8..12, за дверью замка `red`): скелет и ключ от второй двери.
+entity skeleton Skeleton 10 5 hp 4 atk 2 def 0 hostile
+entity key      BlueKey  9 6 item key blue
+
+# Зона C (x 14..22, за дверью замка `blue`): скелеты и золото.
+entity skeleton Skeleton 18 2 hp 6 atk 3 def 1 hostile
+entity skeleton Skeleton 18 6 hp 6 atk 3 def 1 hostile
+entity gold     Gold    18 6 item
+
+# Двери: закрытый тайл (непроходимый) -> открытый тайл (проходимый).
+door red door door_b
+door blue door2 door_b
+
+script "inventory_script_demo.lua"

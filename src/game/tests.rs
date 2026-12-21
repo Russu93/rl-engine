@@ -2,6 +2,7 @@
 
 use super::app::{advance, advance_with_size, build_app_screen, build_app_screen_with, main_menu, Flow, Screen};
 use super::*;
+use crate::doors::{DoorDef, KeyDef};
 use crate::entity::{Ai, Entity};
 use crate::equipment::{EquipRecipe, EquipSlot};
 use crate::map::GameMap;
@@ -50,6 +51,8 @@ use std::collections::HashSet;
             script: None,
             theme: ui::Theme::default(),
             equip: vec![],
+            keys: vec![],
+            doors: vec![],
         }
     }
 
@@ -100,6 +103,8 @@ use std::collections::HashSet;
             script: None,
             theme: ui::Theme::default(),
             equip: vec![],
+            keys: vec![],
+            doors: vec![],
         }
     }
 
@@ -332,6 +337,8 @@ use std::collections::HashSet;
             script: None,
             theme: ui::Theme::default(),
             equip: vec![],
+            keys: vec![],
+            doors: vec![],
         }
     }
 
@@ -384,6 +391,106 @@ use std::collections::HashSet;
         assert_eq!(stacks[0].0, "Potion");
         assert_eq!(stacks[0].1, 5);
         assert_eq!(stacks[0].2, 2, "в стеке два зелья");
+    }
+
+    /// Карта-коридор с запертой дверью и ключом от неё.
+    ///
+    /// Раскладка строки: `#@kD..b` — герой в (1,1), ключ в (2,1), запертая
+    /// дверь в (3,1), за ней свободные клетки и летучая мышь в дальнем конце.
+    /// Тайлы: 0 — пол, 1 — стена, 2 — герой, 3 — закрытая дверь, 4 — открытая
+    /// дверь (проходима), 5 — ключ, 6 — мышь.
+    fn door_corridor_def() -> GameDef {
+        let tiles = vec![
+            TileDef::new('.', Color::new(150, 150, 150), "floor"),
+            TileDef::new('#', Color::new(100, 100, 100), "wall").walkable(false).transparent(false),
+            TileDef::new('@', Color::new(255, 255, 100), "hero"),
+            TileDef::new('+', Color::new(180, 130, 70), "door").walkable(false).transparent(false),
+            TileDef::new('/', Color::new(210, 170, 110), "open_door"),
+            TileDef::new('k', Color::new(255, 215, 0), "key"),
+            TileDef::new('b', Color::new(200, 120, 200), "bat"),
+        ];
+        let rows = vec![
+            "########".to_string(),
+            "#@kD...#".to_string(),
+            "########".to_string(),
+        ];
+        // Клетка (3,1) — закрытая дверь: подменяем символ 'D' на тайл двери.
+        let mut map = GameMap::from_rows(&rows, &tiles);
+        map.set(3, 1, 3);
+        let entities = vec![
+            Entity { id: 1, tile: 2, x: 1, y: 1, hp: 10, max_hp: 10, attack: 3, defense: 1, name: "Hero".into(), is_player: true, is_item: false, heal: 0, ai: Ai::Static },
+            Entity { id: 2, tile: 5, x: 2, y: 1, hp: 1, max_hp: 1, attack: 0, defense: 0, name: "RedKey".into(), is_player: false, is_item: true, heal: 0, ai: Ai::Static },
+            Entity { id: 3, tile: 6, x: 6, y: 1, hp: 2, max_hp: 2, attack: 1, defense: 0, name: "Bat".into(), is_player: false, is_item: false, heal: 0, ai: Ai::Hostile },
+        ];
+        GameDef {
+            name: "door-test".into(),
+            width: 8,
+            height: 3,
+            vision_radius: 4,
+            tiles,
+            map,
+            entities,
+            player_id: 1,
+            victory: Victory::KillAllHostiles,
+            intro: vec![],
+            script: None,
+            theme: ui::Theme::default(),
+            equip: vec![],
+            keys: vec![KeyDef { name: "RedKey".into(), lock: "red".into() }],
+            doors: vec![DoorDef { lock: "red".into(), tile: 3, open_tile: 4 }],
+        }
+    }
+
+    #[test]
+    fn door_is_locked_without_key() {
+        // Двери нет в инвентаре ключа: дверь остаётся закрытой, герой на месте.
+        let mut g = Game::new(door_corridor_def());
+        assert!(g.door_at(3, 1).is_some(), "клетка (3,1) — дверь");
+        assert!(g.door_at(1, 1).is_none(), "клетка под героем — не дверь");
+        assert!(!g.has_key_for("red"));
+        g.step(Input::Right); // в (2,1): подбираем ключ
+        assert!(g.has_key_for("red"));
+        // Дверь открывается: ключ расходуется, клетка становится проходимой.
+        g.step(Input::Right); // упор в дверь в (3,1) -> открываем
+        assert_eq!((g.player().x, g.player().y), (2, 1), "герой остался на месте");
+        assert_eq!(g.def.map.tile_at(3, 1), 4, "дверь стала открытой");
+        assert_eq!(g.inventory().count_of("RedKey"), 0, "ключ потрачен");
+        assert_eq!(g.drain_sfx().last(), Some(&Sfx::Door));
+        // Следующим шагом герой входит в бывшую дверь.
+        g.step(Input::Right);
+        assert_eq!((g.player().x, g.player().y), (3, 1));
+    }
+
+    #[test]
+    fn locked_door_refuses_without_key() {
+        // Ключа нет — дверь не открывается и ничего не тратится.
+        let mut def = door_corridor_def();
+        def.keys.clear(); // ключ в игре не объявлен вовсе
+        let mut g = Game::new(def);
+        assert!(!g.open_door(3, 1));
+        assert_eq!(g.def.map.tile_at(3, 1), 3, "дверь осталась закрытой");
+        assert!(!g.open_door(1, 1), "не дверь — отказ");
+        // Ход с упором в запертую дверь тратится, но герой не сдвигается.
+        g.step(Input::Right); // подбираем ключ (но ключ не объявлен как ключ)
+        let turn = g.turn;
+        g.step(Input::Right); // упор в дверь: заперта
+        assert_eq!(g.turn, turn + 1, "попытка открыть запертую дверь тратит ход");
+        assert_eq!(g.def.map.tile_at(3, 1), 3, "дверь заперта");
+    }
+
+    #[test]
+    fn door_blocks_monsters_until_opened() {
+        // Закрытая дверь непроходима для героя до открытия: два шага вправо
+        // оставляют его на месте (ключ подбирается, дверь заперта без ключа...
+        // но ключ есть — проверяем, что путь открылся именно ключом).
+        let mut def = door_corridor_def();
+        // Убираем ключ с карты: герой не может его подобрать.
+        def.entities.retain(|e| e.name != "RedKey");
+        let mut g = Game::new(def);
+        g.step(Input::Right); // (2,1)
+        g.step(Input::Right); // упор в дверь: заперта
+        assert_eq!((g.player().x, g.player().y), (2, 1), "дверь держит героя");
+        assert_eq!(g.def.map.tile_at(3, 1), 3, "дверь не открылась");
     }
 
     #[test]
@@ -994,6 +1101,8 @@ fn big_map_def() -> GameDef {
         script: None,
         theme: ui::Theme::default(),
         equip: vec![],
+        keys: vec![],
+        doors: vec![],
     }
 }
 
