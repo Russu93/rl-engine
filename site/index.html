@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>rl-engine — движок текстовых рогаликов</title>
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="theme-dark">
+  <!-- атмосферные слои -->
+  <div class="fx fx-grain" aria-hidden="true"></div>
+  <div class="fx fx-scanlines" aria-hidden="true"></div>
+  <div class="fx fx-rays" aria-hidden="true"></div>
+  <div class="fx fx-embers" aria-hidden="true">
+    <span style="--x:6%;  --d:12s; --dl:-1s;  --s:2px; --drift:30px"></span>
+    <span style="--x:17%; --d:15s; --dl:-7s;  --s:3px; --drift:-24px"></span>
+    <span style="--x:29%; --d:10s; --dl:-3s;  --s:2px; --drift:18px"></span>
+    <span style="--x:41%; --d:16s; --dl:-10s; --s:4px; --drift:38px"></span>
+    <span style="--x:55%; --d:13s; --dl:-5s;  --s:2px; --drift:-28px"></span>
+    <span style="--x:68%; --d:11s; --dl:-8s;  --s:3px; --drift:26px"></span>
+    <span style="--x:80%; --d:17s; --dl:-12s; --s:4px; --drift:-34px"></span>
+    <span style="--x:92%; --d:12s; --dl:-4s;  --s:2px; --drift:22px"></span>
+  </div>
+  <div class="fx fx-vignette" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <a class="site-brand" href="index.html">
+      <span class="site-logo" aria-hidden="true"></span>
+      <span>
+        <span class="site-brand-title">rl-engine</span><br>
+        <span class="site-brand-sub">
+          <span class="t-dark">движок тёмных подземелий</span>
+          <span class="t-light">движок светлых приключений</span>
+        </span>
+      </span>
+    </a>
+
+    <nav class="site-nav">
+      <a class="nav-link is-active" href="index.html">
+        <span class="t-dark">Обитель</span><span class="t-light">Дом</span>
+      </a>
+      <a class="nav-link" href="docs.html">
+        <span class="t-dark">Свитки знания</span><span class="t-light">Документация</span>
+      </a>
+      <a class="nav-link" href="roadmap.html">
+        <span class="t-dark">Тропа вперёд</span><span class="t-light">Дорожная карта</span>
+      </a>
+      <a class="nav-link" href="editor.html">
+        <span class="t-dark">Гримуар</span><span class="t-light">Редактор</span>
+      </a>
+    </nav>
+
+    <button id="btn-theme" class="btn btn-theme" type="button" title="Переключить тему" aria-label="Переключить тему">
+      <span class="theme-ico" aria-hidden="true"></span>
+    </button>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div class="hero-emblem" aria-hidden="true"></div>
+      <h1 class="hero-title">
+        <span class="t-dark">RL Engine</span>
+        <span class="t-light">RL Engine</span>
+      </h1>
+      <p class="hero-sub">
+        <span class="t-dark">Компилятор, рантайм и скрипты для текстовых рогаликов: карты, тени, двери, инвентарь и Lua-магия в одном движке.</span>
+        <span class="t-light">Компилятор, рантайм и скрипты для текстовых рогаликов: карты, свет, двери, инвентарь и Lua-магия в одном движке.</span>
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-accent btn-lg" href="docs.html">
+          <span class="t-dark">Читать свитки</span><span class="t-light">Читать документацию</span>
+        </a>
+        <a class="btn btn-lg" href="editor.html">
+          <span class="t-dark">Открыть гримуар</span><span class="t-light">Открыть редактор</span>
+        </a>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2 class="section-title">
+        <span class="t-dark">Чем владеет движок</span>
+        <span class="t-light">Возможности движка</span>
+      </h2>
+      <p class="section-sub">
+        <span class="t-dark">Всё, что нужно для подземелья — от тайлов до скриптов.</span>
+        <span class="t-light">Всё, что нужно для приключения — от тайлов до скриптов.</span>
+      </p>
+
+      <div class="cards">
+        <a class="card" href="docs.html#/rgl-language" style="--cat-color: var(--gold)">
+          <div class="card-icon">🗺</div>
+          <h3 class="card-title">
+            <span class="t-dark">Язык RGL</span><span class="t-light">Язык RGL</span>
+          </h3>
+          <p class="card-text">
+            <span class="t-dark">Опишите подземелье на простом языке: тайлы, сущности, предметы и условие победы.</span>
+            <span class="t-light">Опишите мир на простом языке: тайлы, сущности, предметы и условие победы.</span>
+          </p>
+        </a>
+
+        <a class="card" href="docs.html#/scripting" style="--cat-color: #8a5fb8">
+          <div class="card-icon">🌑</div>
+          <h3 class="card-title">
+            <span class="t-dark">Скрипты на Lua</span><span class="t-light">Скрипты на Lua</span>
+          </h3>
+          <p class="card-text">
+            <span class="t-dark">Живой мир через обработчики событий: удар, находка, ранение, гибель.</span>
+            <span class="t-light">Живой мир через обработчики событий: удар, находка, ранение, победа.</span>
+          </p>
+        </a>
+
+        <a class="card" href="docs.html#/runtime-api" style="--cat-color: #4f8a5b">
+          <div class="card-icon">🎒</div>
+          <h3 class="card-title">
+            <span class="t-dark">Инвентарь и двери</span><span class="t-light">Инвентарь и двери</span>
+          </h3>
+          <p class="card-text">
+            <span class="t-dark">Рюкзак, экипировка, зелья и запертые врата с ключами — из коробки.</span>
+            <span class="t-light">Рюкзак, экипировка, зелья и запертые врата с ключами — из коробки.</span>
+          </p>
+        </a>
+
+        <a class="card" href="docs.html#/runtime-api" style="--cat-color: #5b7fb8">
+          <div class="card-icon">🕯</div>
+          <h3 class="card-title">
+            <span class="t-dark">Свет и тени</span><span class="t-light">Свет и тени</span>
+          </h3>
+          <p class="card-text">
+            <span class="t-dark">Обзор в пределах видимости: что скрыто во тьме — решит ваш факел.</span>
+            <span class="t-light">Обзор в пределах видимости: открытые просторы и мягкое свечение дня.</span>
+          </p>
+        </a>
+
+        <a class="card" href="docs.html#/getting-started" style="--cat-color: #b5542a">
+          <div class="card-icon">⚒</div>
+          <h3 class="card-title">
+            <span class="t-dark">Компилятор rlc</span><span class="t-light">Компилятор rlc</span>
+          </h3>
+          <p class="card-text">
+            <span class="t-dark">Собирает игру в один архив .rlpack и проверяет её перед запуском.</span>
+            <span class="t-light">Собирает игру в один архив .rlpack и проверяет её перед запуском.</span>
+          </p>
+        </a>
+
+        <a class="card" href="docs.html#/ui-toolkit" style="--cat-color: #3f9a8f">
+          <div class="card-icon">🎨</div>
+          <h3 class="card-title">
+            <span class="t-dark">UI-кит и звук</span><span class="t-light">UI-кит и звук</span>
+          </h3>
+          <p class="card-text">
+            <span class="t-dark">Окна, панели и синтезированные звуки — без внешних зависимостей.</span>
+            <span class="t-light">Окна, панели и синтезированные звуки — без внешних зависимостей.</span>
+          </p>
+        </a>
+      </div>
+    </section>
+
+    <section class="cta">
+      <div>
+        <p class="cta-title">
+          <span class="t-dark">Начните с примера</span><span class="t-light">Начните с примера</span>
+        </p>
+        <p class="cta-text">
+          <span class="t-dark">Соберите первое подземелье за пять минут — свиток «Первый проект» проведёт за руку.</span>
+          <span class="t-light">Соберите первое приключение за пять минут — руководство «Первый проект» проведёт за руку.</span>
+        </p>
+      </div>
+      <a class="btn btn-accent" href="docs.html#/first-project-guide">
+        <span class="t-dark">Открыть свиток</span><span class="t-light">Открыть руководство</span>
+      </a>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span>
+      <span class="t-dark">rl-engine · лаборатория тёмных экспериментов</span>
+      <span class="t-light">rl-engine · лаборатория светлых экспериментов</span>
+    </span>
+    <span>
+      <span class="t-dark">Memento mori</span><span class="t-light">Lux aeterna</span>
+    </span>
+  </footer>
+
+  <script src="js/theme.js"></script>
+</body>
+</html>

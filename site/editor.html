@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Гримуар · визуальный редактор rl-engine</title>
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="theme-dark editor-page">
+  <!-- атмосферные слои -->
+  <div class="fx fx-grain" aria-hidden="true"></div>
+  <div class="fx fx-scanlines" aria-hidden="true"></div>
+  <div class="fx fx-rays" aria-hidden="true"></div>
+  <div class="fx fx-embers" aria-hidden="true">
+    <span style="--x:6%;  --d:12s; --dl:-1s;  --s:2px; --drift:30px"></span>
+    <span style="--x:17%; --d:15s; --dl:-7s;  --s:3px; --drift:-24px"></span>
+    <span style="--x:29%; --d:10s; --dl:-3s;  --s:2px; --drift:18px"></span>
+    <span style="--x:41%; --d:16s; --dl:-10s; --s:4px; --drift:38px"></span>
+    <span style="--x:55%; --d:13s; --dl:-5s;  --s:2px; --drift:-28px"></span>
+    <span style="--x:68%; --d:11s; --dl:-8s;  --s:3px; --drift:26px"></span>
+    <span style="--x:80%; --d:17s; --dl:-12s; --s:4px; --drift:-34px"></span>
+    <span style="--x:92%; --d:12s; --dl:-4s;  --s:2px; --drift:22px"></span>
+  </div>
+  <div class="fx fx-vignette" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <a class="site-brand" href="index.html">
+      <span class="site-logo" aria-hidden="true"></span>
+      <span>
+        <span class="site-brand-title">rl-engine</span><br>
+        <span class="site-brand-sub">
+          <span class="t-dark">движок тёмных подземелий</span>
+          <span class="t-light">движок светлых приключений</span>
+        </span>
+      </span>
+    </a>
+
+    <nav class="site-nav">
+      <a class="nav-link" href="index.html">
+        <span class="t-dark">Обитель</span><span class="t-light">Дом</span>
+      </a>
+      <a class="nav-link" href="docs.html">
+        <span class="t-dark">Свитки знания</span><span class="t-light">Документация</span>
+      </a>
+      <a class="nav-link" href="roadmap.html">
+        <span class="t-dark">Тропа вперёд</span><span class="t-light">Дорожная карта</span>
+      </a>
+      <a class="nav-link is-active" href="editor.html">
+        <span class="t-dark">Гримуар</span><span class="t-light">Редактор</span>
+      </a>
+    </nav>
+
+    <button id="btn-theme" class="btn btn-theme" type="button" title="Переключить тему" aria-label="Переключить тему">
+      <span class="theme-ico" aria-hidden="true"></span>
+    </button>
+  </header>
+
+  <main class="editor-layout">
+    <div class="editor-frame-wrap">
+      <iframe class="editor-frame" src="editor/index.html" title="Визуальный редактор rl-engine" loading="eager"></iframe>
+    </div>
+  </main>
+
+  <script src="js/theme.js"></script>
+</body>
+</html>

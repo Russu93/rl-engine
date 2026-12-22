@@ -400,6 +400,88 @@ impl Game {
         true
     }
 
+    /// Выбрасывает `count` предметов `name` из инвентаря на клетку рядом с героем.
+    ///
+    /// Предмет ложится в первую свободную проходимую клетку по соседству (в
+    /// порядке: север, восток, юг, запад, затем диагонали). Возвращает `true`,
+    /// если предмет выброшен. Отказы: предмета нет в инвентаре или все
+    /// соседние клетки заняты.
+    pub fn drop_item(&mut self, name: &str, count: u32) -> bool {
+        if count == 0 || !self.inventory.has(name) {
+            self.log_msg(format!("«{}» нет в инвентаре.", name));
+            return false;
+        }
+        // Тайл предмета — из стека инвентаря (нужен для отрисовки на карте).
+        let tile = self
+            .inventory
+            .items()
+            .iter()
+            .find(|i| i.name == name)
+            .map(|i| i.tile)
+            .unwrap_or(0);
+        let (px, py) = {
+            let p = self.player();
+            (p.x, p.y)
+        };
+        // Ищем свободную клетку по соседству с героем.
+        const NEIGHBORS: [(i32, i32); 8] = [
+            (0, -1),
+            (1, 0),
+            (0, 1),
+            (-1, 0),
+            (1, -1),
+            (1, 1),
+            (-1, 1),
+            (-1, -1),
+        ];
+        let mut spot = None;
+        for (dx, dy) in NEIGHBORS {
+            let (x, y) = (px + dx, py + dy);
+            if !self.def.map.in_bounds(x, y) {
+                continue;
+            }
+            if !self.def.map.walkable(&self.def.tiles, x, y) {
+                continue;
+            }
+            if self.creature_at(x, y).is_some() || self.item_at(x, y).is_some() {
+                continue;
+            }
+            spot = Some((x, y));
+            break;
+        }
+        let Some((x, y)) = spot else {
+            self.log_msg(format!(
+                "Некуда положить «{}» — соседние клетки заняты.",
+                name
+            ));
+            return false;
+        };
+        // Убираем из инвентаря и кладём предмет на карту.
+        let took = self.inventory.remove(name, count);
+        let id = self.def.entities.iter().map(|e| e.id).max().unwrap_or(0) + 1;
+        let heal = self.heal_amount(name);
+        self.def.entities.push(Entity {
+            id,
+            tile,
+            x,
+            y,
+            hp: 1,
+            max_hp: 1,
+            attack: 0,
+            defense: 0,
+            name: name.to_string(),
+            is_player: false,
+            is_item: true,
+            heal,
+            ai: Ai::Static,
+        });
+        self.log_msg(format!(
+            "Выброшено: «{}» ×{} — лежит на ({}, {}).",
+            name, took, x, y
+        ));
+        true
+    }
+
     /// Замок, который открывает предмет с именем `name` (`None` — не ключ).
     pub fn key_lock(&self, name: &str) -> Option<&str> {
         self.def

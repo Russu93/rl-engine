@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 96">
+  <defs>
+    <radialGradient id="flame" cx="50%" cy="60%" r="60%">
+      <stop offset="0" stop-color="#fff7cf"/>
+      <stop offset=".55" stop-color="#f5b942"/>
+      <stop offset="1" stop-color="#c2541a"/>
+    </radialGradient>
+  </defs>
+  <path d="M24 4c7 11 11 17 11 26a11 11 0 0 1-22 0c0-9 4-15 11-26z" fill="url(#flame)"/>
+  <path d="M24 17c3.5 6 5.5 9 5.5 13a5.5 5.5 0 0 1-11 0c0-4 2-7 5.5-13z" fill="#fff8dc" opacity=".9"/>
+  <rect x="14" y="42" width="20" height="42" rx="2" fill="#d8cfc0"/>
+  <path d="M14 46c4-4 12-4 20 0v6c-6-3-14-3-20 0z" fill="#b9ac97"/>
+  <path d="M18 54v22M24 52v28M30 54v22" stroke="#b9ac97" stroke-width="1" opacity=".6"/>
+  <rect x="9" y="82" width="30" height="9" rx="2" fill="#3a2a24"/>
+  <rect x="9" y="82" width="30" height="3" rx="1" fill="#5a4030"/>
+</svg>

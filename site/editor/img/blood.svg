@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+  <defs>
+    <filter id="blur" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3.2"/>
+    </filter>
+    <radialGradient id="splat" cx="45%" cy="42%" r="62%">
+      <stop offset="0" stop-color="#9c1c1c"/>
+      <stop offset=".62" stop-color="#7a1114"/>
+      <stop offset="1" stop-color="#4f0a0d"/>
+    </radialGradient>
+  </defs>
+  <g filter="url(#blur)" fill="url(#splat)">
+    <path d="M58 112c8-30 44-52 76-42 26 8 34 34 18 54-14 18-40 20-58 32-22 14-46 2-36-44z"/>
+    <ellipse cx="36" cy="64" rx="11" ry="8" transform="rotate(-24 36 64)"/>
+    <ellipse cx="168" cy="58" rx="8" ry="6" transform="rotate(18 168 58)"/>
+    <ellipse cx="152" cy="152" rx="12" ry="7" transform="rotate(-32 152 152)"/>
+    <ellipse cx="72" cy="170" rx="7" ry="5"/>
+    <ellipse cx="28" cy="140" rx="5" ry="4"/>
+    <ellipse cx="176" cy="104" rx="5" ry="4"/>
+    <ellipse cx="104" cy="26" rx="6" ry="4"/>
+  </g>
+  <g fill="#b02a2a" opacity=".35">
+    <circle cx="54" cy="96" r="2.4"/>
+    <circle cx="146" cy="76" r="2"/>
+    <circle cx="92" cy="152" r="2.6"/>
+    <circle cx="170" cy="128" r="1.8"/>
+    <circle cx="36" cy="106" r="1.6"/>
+  </g>
+</svg>

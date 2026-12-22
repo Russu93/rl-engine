@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Гримуар крови · визуальный редактор rl-engine</title>
+  <link rel="stylesheet" href="../theme.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="theme-dark">
+  <!-- атмосферные слои: зерно, скан-линии, лучи, виньетка, тлеющие угли -->
+  <div class="fx fx-grain" aria-hidden="true"></div>
+  <div class="fx fx-scanlines" aria-hidden="true"></div>
+  <div class="fx fx-rays" aria-hidden="true"></div>
+  <div class="fx fx-embers" aria-hidden="true">
+    <span style="--x:4%;  --d:11s; --dl:-1s;  --s:2px; --drift:34px"></span>
+    <span style="--x:11%; --d:14s; --dl:-6s;  --s:3px; --drift:-22px"></span>
+    <span style="--x:19%; --d:9s;  --dl:-3s;  --s:2px; --drift:18px"></span>
+    <span style="--x:27%; --d:16s; --dl:-9s;  --s:4px; --drift:40px"></span>
+    <span style="--x:35%; --d:12s; --dl:-4s;  --s:2px; --drift:-30px"></span>
+    <span style="--x:44%; --d:15s; --dl:-11s; --s:3px; --drift:26px"></span>
+    <span style="--x:53%; --d:10s; --dl:-2s;  --s:2px; --drift:-16px"></span>
+    <span style="--x:61%; --d:13s; --dl:-7s;  --s:3px; --drift:32px"></span>
+    <span style="--x:70%; --d:17s; --dl:-12s; --s:4px; --drift:-38px"></span>
+    <span style="--x:78%; --d:11s; --dl:-5s;  --s:2px; --drift:20px"></span>
+    <span style="--x:86%; --d:14s; --dl:-8s;  --s:3px; --drift:-24px"></span>
+    <span style="--x:93%; --d:9s;  --dl:-3s;  --s:2px; --drift:28px"></span>
+    <span style="--x:97%; --d:16s; --dl:-13s; --s:3px; --drift:-14px"></span>
+  </div>
+  <div class="fx fx-vignette" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-logo" aria-hidden="true"></span>
+      <div class="brand-text">
+        <div class="brand-title"><span class="t-dark">Гримуар крови</span><span class="t-light">Гримуар света</span></div>
+        <div class="brand-sub">
+          <span class="t-dark">визуальный редактор тёмных скриптов · rl-engine</span>
+          <span class="t-light">визуальный редактор светлых скриптов · rl-engine</span>
+        </div>
+      </div>
+      <div class="brand-stamp" aria-hidden="true">
+        <span class="t-dark">Memento mori<i>18+</i></span>
+        <span class="t-light">Lux aeterna<i>0+</i></span>
+      </div>
+    </div>
+
+    <div class="top-center" aria-hidden="true">
+      <span class="candle-wrap">
+        <span class="top-candle"></span>
+        <i class="smoke s1"></i><i class="smoke s2"></i><i class="smoke s3"></i>
+      </span>
+      <img class="top-ornament" src="img/ornament.svg" alt="">
+      <span class="candle-wrap">
+        <span class="top-candle top-candle-r"></span>
+        <i class="smoke s1"></i><i class="smoke s2"></i><i class="smoke s3"></i>
+      </span>
+    </div>
+
+    <div class="topbar-actions">
+      <button id="btn-theme" class="btn btn-theme" type="button" title="Переключить тему" aria-label="Переключить тему"><span class="theme-ico" aria-hidden="true"></span></button>
+      <button id="btn-example" class="btn" type="button">Пример</button>
+      <button id="btn-clear" class="btn" type="button">Очистить</button>
+      <button id="btn-copy" class="btn" type="button">Копировать Lua</button>
+      <button id="btn-download" class="btn btn-accent" type="button">Скачать .lua</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="palette">
+      <div class="pane-title">
+        <span class="pane-title-main">
+          <span class="pane-sigil"><span class="t-dark">☠</span><span class="t-light">🕊</span></span>
+          <span class="t-dark">Тёмные искусства</span><span class="t-light">Светлые искусства</span>
+        </span>
+      </div>
+      <span class="pane-runes pane-runes-left" aria-hidden="true"></span>
+      <div id="palette" class="palette-list"></div>
+      <span class="corner corner-bl" aria-hidden="true"></span>
+      <span class="corner corner-br" aria-hidden="true"></span>
+    </aside>
+
+    <section class="workspace-wrap">
+      <div class="pane-title">
+        <span class="pane-title-main">
+          <span class="pane-sigil"><span class="t-dark">🕯</span><span class="t-light">☀</span></span>
+          <span class="t-dark">Алтарь</span><span class="t-light">Райский сад</span>
+        </span>
+        <span class="pane-sub">
+          <span class="t-dark">перетаскивайте блоки · клик по полю — правка рун</span>
+          <span class="t-light">перетаскивайте блоки · клик по полю — правка молитв</span>
+        </span>
+      </div>
+      <div id="workspace" class="workspace">
+        <div class="rune-circle" aria-hidden="true"></div>
+        <span class="ws-blood ws-blood-tl" aria-hidden="true"></span>
+        <span class="ws-blood ws-blood-tr" aria-hidden="true"></span>
+        <span class="ws-blood ws-blood-br" aria-hidden="true"></span>
+        <div id="empty-hint" class="empty-hint">
+          <span class="empty-skull" aria-hidden="true"></span>
+          <div class="empty-title">
+            <span class="t-dark">Алтарь пуст</span><span class="t-light">Свет ещё не сошёл</span>
+          </div>
+          <div class="empty-text">
+            <span class="t-dark">Призовите событие из гримуара слева<br>
+            (например, <code>on_start</code>), затем вложите в него тёмные приказы.</span>
+            <span class="t-light">Призовите событие из свитка слева<br>
+            (например, <code>on_start</code>), затем вложите в него светлые деяния.</span>
+          </div>
+        </div>
+        <div id="stacks" class="stacks"></div>
+      </div>
+      <span class="corner corner-bl" aria-hidden="true"></span>
+      <span class="corner corner-br" aria-hidden="true"></span>
+    </section>
+
+    <aside class="code-panel">
+      <div class="pane-title">
+        <span class="pane-title-main">
+          <img class="pane-icon" src="img/tome.svg" alt="" aria-hidden="true">
+          <span class="t-dark">Книга заклинаний</span><span class="t-light">Книга псалмов</span>
+        </span>
+        <span id="code-status" class="code-status"></span>
+      </div>
+      <span class="pane-runes pane-runes-right" aria-hidden="true"></span>
+      <pre id="code" class="code"></pre>
+      <div class="code-foot">
+        Скрипт подключается к игре директивой <code>script "visual_script.lua"</code> в <code>.rgl</code>.
+      </div>
+      <span class="corner corner-bl" aria-hidden="true"></span>
+      <span class="corner corner-br" aria-hidden="true"></span>
+    </aside>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="lua.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

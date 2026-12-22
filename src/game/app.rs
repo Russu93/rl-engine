@@ -42,6 +42,15 @@ pub(super) enum PotionAction {
     Close,
 }
 
+/// Действие экрана выброса: привязано к пункту меню по индексу.
+#[derive(Clone, Debug)]
+pub(super) enum DropAction {
+    /// Выбросить весь стек предмета с таким именем.
+    Drop(String),
+    /// Закрыть экран и вернуться к партии.
+    Close,
+}
+
 /// Текущий экран приложения, запущенного через [`run`].
 pub(super) enum Screen {
     /// Главное меню: новая игра / управление / выход.
@@ -65,6 +74,13 @@ pub(super) enum Screen {
         menu: Menu,
         actions: Vec<PotionAction>,
     },
+    /// Экран выброса предмета поверх партии (открывается по `D`).
+    Drop {
+        menu: Menu,
+        actions: Vec<DropAction>,
+    },
+    /// Экран характеристик героя (открывается по `C`).
+    Stats(Dialog),
     /// Игра завершена: победа или поражение.
     GameOver(Dialog),
 }
@@ -162,6 +178,76 @@ fn potion_screen(game: &Game) -> (Menu, Vec<PotionAction>) {
     (menu, actions)
 }
 
+/// Собирает экран выброса: меню всех стеков инвентаря.
+///
+/// Каждый пункт — один стек: «Выбросить: Potion ×2». В конце — «Закрыть».
+/// Индекс пункта в меню соответствует индексу в [`DropAction`].
+fn drop_screen(game: &Game) -> (Menu, Vec<DropAction>) {
+    let mut actions: Vec<DropAction> = Vec::new();
+    let mut labels: Vec<String> = Vec::new();
+    for item in game.inventory().items() {
+        actions.push(DropAction::Drop(item.name.clone()));
+        labels.push(format!("Выбросить: {} ×{}", item.name, item.count));
+    }
+    actions.push(DropAction::Close);
+    labels.push("Закрыть".into());
+
+    let menu = Menu::new("Выброс")
+        .items(labels)
+        .hint("↑↓ — выбор   Enter — выбросить   Esc — назад");
+    (menu, actions)
+}
+
+/// Диалог характеристик героя: HP, атака, защита и бонусы экипировки.
+///
+/// Показывает итоговые значения и разбивку «база + экипировка», а также что
+/// надето в каждом слоте.
+fn stats_dialog(game: &Game) -> Dialog {
+    let p = game.player();
+    let eq = game.equipment();
+    let atk_bonus = eq.atk_bonus();
+    let def_bonus = eq.def_bonus();
+    let hp_bonus = eq.hp_bonus();
+
+    let mut dialog = Dialog::new("Характеристики")
+        .line(format!("Герой: {}", p.name))
+        .line(format!(
+            "HP: {}/{} (база {} + {} экип.)",
+            p.hp,
+            p.max_hp,
+            p.max_hp - hp_bonus,
+            hp_bonus
+        ))
+        .line(format!(
+            "Атака: {} ({} + {})",
+            p.attack,
+            p.attack - atk_bonus,
+            atk_bonus
+        ))
+        .line(format!(
+            "Защита: {} ({} + {})",
+            p.defense,
+            p.defense - def_bonus,
+            def_bonus
+        ))
+        .line("Экипировка:");
+    for slot in EquipSlot::ALL {
+        let line = match eq.worn(slot) {
+            Some(r) => format!(
+                "  {}: {} (+{} атк, +{} защ, +{} HP)",
+                slot.title(),
+                r.name,
+                r.atk_bonus,
+                r.def_bonus,
+                r.hp_bonus
+            ),
+            None => format!("  {}: пусто", slot.title()),
+        };
+        dialog = dialog.line(line);
+    }
+    dialog.button("Закрыть")
+}
+
 /// Диалог справки по управлению.
 fn help_dialog() -> Dialog {
     Dialog::new("Управление")
@@ -171,6 +257,8 @@ fn help_dialog() -> Dialog {
         .line("Esc или q — пауза / меню")
         .line("E — экипировка (надеть/снять предметы)")
         .line("P — зелья (выпить лечебный предмет)")
+        .line("D — выбросить предмет из инвентаря")
+        .line("C — характеристики героя и экипировки")
         .line("Enter или пробел — подтвердить выбор")
         .line("1..9 — быстрый выбор пункта меню")
         .line("M — включить/выключить звук")
@@ -344,6 +432,16 @@ pub(super) fn advance_with_size(
                     let (menu, actions) = potion_screen(game);
                     *screen = Screen::Potions { menu, actions };
                 }
+            } else if matches!(input, Input::Char('d' | 'D' | 'в' | 'В')) {
+                // D — экран выброса: выбросить предмет из инвентаря.
+                // Открывается, только если инвентарь не пуст.
+                if !game.inventory().is_empty() {
+                    let (menu, actions) = drop_screen(game);
+                    *screen = Screen::Drop { menu, actions };
+                }
+            } else if matches!(input, Input::Char('c' | 'C' | 'с' | 'С')) {
+                // C — экран характеристик: HP, атака, защита и экипировка.
+                *screen = Screen::Stats(stats_dialog(game));
             } else if matches!(input, Input::Back | Input::Quit) {
                 // Esc/q во время партии открывают паузу, а не выходят сразу.
                 *screen = Screen::Paused(pause_menu());
@@ -440,6 +538,49 @@ pub(super) fn advance_with_size(
                 }
                 MenuResult::Cancelled => *screen = Screen::Playing,
                 MenuResult::None => {}
+            }
+        }
+
+        // --- Выброс ---
+        Screen::Drop { menu, actions } => {
+            let before = menu.selected;
+            let result = menu.handle_input(input);
+            menu_feedback(before, menu.selected, &result);
+            match result {
+                MenuResult::Selected(i) => {
+                    let action = actions.get(i).cloned();
+                    match action {
+                        Some(DropAction::Drop(name)) => {
+                            // Выбрасываем весь стек предмета.
+                            let count = game.inventory().count_of(&name);
+                            game.drop_item(&name, count);
+                            // Предмета больше нет — закрываем экран.
+                            if game.inventory().is_empty() {
+                                *screen = Screen::Playing;
+                            } else {
+                                let (m, a) = drop_screen(game);
+                                *screen = Screen::Drop { menu: m, actions: a };
+                            }
+                        }
+                        // «Закрыть» или unexpected — вернуться к партии.
+                        _ => *screen = Screen::Playing,
+                    }
+                }
+                MenuResult::Cancelled => *screen = Screen::Playing,
+                MenuResult::None => {}
+            }
+        }
+
+        // --- Характеристики ---
+        Screen::Stats(dialog) => {
+            let before = dialog.selected;
+            let result = dialog.handle_input(input);
+            dialog_feedback(before, dialog.selected, &result);
+            match result {
+                DialogResult::Button(_) | DialogResult::Cancelled => {
+                    *screen = Screen::Playing;
+                }
+                DialogResult::None => {}
             }
         }
 
@@ -620,6 +761,8 @@ pub(super) fn build_app_screen_with(
         Screen::Paused(menu) => build_game_with_menu(game, menu, term),
         Screen::Equipment { menu, .. } => build_game_with_menu(game, menu, term),
         Screen::Potions { menu, .. } => build_game_with_menu(game, menu, term),
+        Screen::Drop { menu, .. } => build_game_with_menu(game, menu, term),
+        Screen::Stats(dialog) => build_game_with_dialog(game, dialog, term),
         Screen::GameOver(dialog) => build_game_with_dialog(game, dialog, term),
     }
 }

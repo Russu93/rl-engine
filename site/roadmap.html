@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Дорожная карта · rl-engine</title>
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="theme-dark">
+  <!-- атмосферные слои -->
+  <div class="fx fx-grain" aria-hidden="true"></div>
+  <div class="fx fx-scanlines" aria-hidden="true"></div>
+  <div class="fx fx-rays" aria-hidden="true"></div>
+  <div class="fx fx-embers" aria-hidden="true">
+    <span style="--x:6%;  --d:12s; --dl:-1s;  --s:2px; --drift:30px"></span>
+    <span style="--x:17%; --d:15s; --dl:-7s;  --s:3px; --drift:-24px"></span>
+    <span style="--x:29%; --d:10s; --dl:-3s;  --s:2px; --drift:18px"></span>
+    <span style="--x:41%; --d:16s; --dl:-10s; --s:4px; --drift:38px"></span>
+    <span style="--x:55%; --d:13s; --dl:-5s;  --s:2px; --drift:-28px"></span>
+    <span style="--x:68%; --d:11s; --dl:-8s;  --s:3px; --drift:26px"></span>
+    <span style="--x:80%; --d:17s; --dl:-12s; --s:4px; --drift:-34px"></span>
+    <span style="--x:92%; --d:12s; --dl:-4s;  --s:2px; --drift:22px"></span>
+  </div>
+  <div class="fx fx-vignette" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <a class="site-brand" href="index.html">
+      <span class="site-logo" aria-hidden="true"></span>
+      <span>
+        <span class="site-brand-title">rl-engine</span><br>
+        <span class="site-brand-sub">
+          <span class="t-dark">движок тёмных подземелий</span>
+          <span class="t-light">движок светлых приключений</span>
+        </span>
+      </span>
+    </a>
+
+    <nav class="site-nav">
+      <a class="nav-link" href="index.html">
+        <span class="t-dark">Обитель</span><span class="t-light">Дом</span>
+      </a>
+      <a class="nav-link" href="docs.html">
+        <span class="t-dark">Свитки знания</span><span class="t-light">Документация</span>
+      </a>
+      <a class="nav-link is-active" href="roadmap.html">
+        <span class="t-dark">Тропа вперёд</span><span class="t-light">Дорожная карта</span>
+      </a>
+      <a class="nav-link" href="editor.html">
+        <span class="t-dark">Гримуар</span><span class="t-light">Редактор</span>
+      </a>
+    </nav>
+
+    <button id="btn-theme" class="btn btn-theme" type="button" title="Переключить тему" aria-label="Переключить тему">
+      <span class="theme-ico" aria-hidden="true"></span>
+    </button>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div class="hero-emblem" aria-hidden="true"></div>
+      <h1 class="hero-title">
+        <span class="t-dark">Тропа вперёд</span>
+        <span class="t-light">Дорожная карта</span>
+      </h1>
+      <p class="hero-sub">
+        <span class="t-dark">Пятьдесят обетов по возрастанию тяжести. Два уже исполнены — выброс и характеристики.</span>
+        <span class="t-light">Пятьдесят улучшений по возрастанию сложности. Два уже сделаны — выброс и характеристики.</span>
+      </p>
+    </section>
+
+    <section class="section">
+      <h2 class="section-title">
+        <span class="t-dark">Уже в движке</span>
+        <span class="t-light">Что уже сделано</span>
+      </h2>
+      <p class="section-sub">
+        <span class="t-dark">Версия 0.7 — «Выброс, характеристики и сайт движка».</span>
+        <span class="t-light">Версия 0.7 — «Выброс, характеристики и сайт движка».</span>
+      </p>
+      <div class="rm-done">
+        <span class="rm-done-item"><b>✓</b> Язык .rgl: тайлы, сущности, предметы, двери и ключи</span>
+        <span class="rm-done-item"><b>✓</b> Компилятор rlc: new, check, run, pack, build</span>
+        <span class="rm-done-item"><b>✓</b> Лаунчер rl-launcher</span>
+        <span class="rm-done-item"><b>✓</b> Lua-скрипты: события и world.inventory / equipment / potions</span>
+        <span class="rm-done-item"><b>✓</b> Инвентарь со стопками, экипировка, зелья, ключи и двери</span>
+        <span class="rm-done-item"><b>✓</b> Обзор (FOV) и умный AI врагов</span>
+        <span class="rm-done-item"><b>✓</b> Темы интерфейса, поверхности, 14 синтезированных звуков</span>
+        <span class="rm-done-item"><b>✓</b> UI-виджеты: меню, диалоги, прогресс, подсказки</span>
+        <span class="rm-done-item"><b>✓</b> Экраны: меню, помощь, игра, экипировка, зелья, пауза, финал</span>
+        <span class="rm-done-item"><b>✓</b> .rlpack v6 и headless-песочница</span>
+        <span class="rm-done-item"><b>✓</b> Сайт с документацией и визуальным редактором скриптов</span>
+        <span class="rm-done-item"><b>✓</b> Примеры и интеграционные тесты</span>
+        <span class="rm-done-item"><b>✓</b> Выброс предметов: клавиша D, меню стопок, предмет ложится рядом с героем</span>
+        <span class="rm-done-item"><b>✓</b> Экран характеристик: клавиша C, HP/атака/защита и бонусы экипировки</span>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2 class="section-title">
+        <span class="t-dark">Ступени восхождения</span>
+        <span class="t-light">Уровни сложности</span>
+      </h2>
+      <p class="section-sub">
+        <span class="t-dark">Три ступени: лёгкие — один вечер, средние — несколько дней, сложные — большие системы. Выброс и характеристики уже исполнены.</span>
+        <span class="t-light">Три уровня: лёгкие — один вечер, средние — несколько дней, сложные — большие системы. Выброс и характеристики уже выполнены.</span>
+      </p>
+
+      <!-- Ступень I: лёгкие -->
+      <div class="rm-wave">
+        <div class="rm-wave-head">
+          <span class="rm-wave-num">I</span>
+          <div>
+            <h3 class="rm-wave-title"><span class="t-dark">Лёгкие обеты</span><span class="t-light">Лёгкие</span></h3>
+            <p class="rm-wave-sub">
+              <span class="t-dark">Быстрые победы: один вечер на пункт.</span>
+              <span class="t-light">Быстрые победы: один вечер на пункт.</span>
+            </p>
+          </div>
+          <span class="rm-wave-count">8</span>
+        </div>
+        <ol class="rm-list">
+          <li class="rm-item rm-item-done"><span class="rm-num">01</span><div><div class="rm-item-title">Выброс предметов <span class="rm-badge">✓ сделано</span></div><p class="rm-item-text">Клавиша D — меню стопок; предмет ложится в свободную клетку рядом с героем.</p></div></li>
+          <li class="rm-item rm-item-done"><span class="rm-num">02</span><div><div class="rm-item-title">Экран характеристик <span class="rm-badge">✓ сделано</span></div><p class="rm-item-text">Клавиша C — диалог с HP, атакой, защитой и бонусами экипировки.</p></div></li>
+          <li class="rm-item"><span class="rm-num">03</span><div><div class="rm-item-title">Сравнение экипировки</div><p class="rm-item-text">«До / после» при выборе вещи в меню.</p></div></li>
+          <li class="rm-item"><span class="rm-num">04</span><div><div class="rm-item-title">Сортировка рюкзака</div><p class="rm-item-text">Группировка по типу и алфавиту.</p></div></li>
+          <li class="rm-item"><span class="rm-num">05</span><div><div class="rm-item-title">Новые события скриптов</div><p class="rm-item-text"><code>on_open_door</code>, <code>on_equip</code>, <code>on_drink</code>, <code>on_drop</code>.</p></div></li>
+          <li class="rm-item"><span class="rm-num">06</span><div><div class="rm-item-title">Раздельные громкости</div><p class="rm-item-text">Музыка, эффекты и интерфейс — отдельно.</p></div></li>
+          <li class="rm-item"><span class="rm-num">07</span><div><div class="rm-item-title">Шаблоны проектов</div><p class="rm-item-text"><code>rlc new --template</code>.</p></div></li>
+          <li class="rm-item"><span class="rm-num">08</span><div><div class="rm-item-title">CI</div><p class="rm-item-text">Тесты и сборки под Windows, Linux и macOS.</p></div></li>
+        </ol>
+      </div>
+
+      <!-- Ступень II: средние -->
+      <div class="rm-wave">
+        <div class="rm-wave-head">
+          <span class="rm-wave-num">II</span>
+          <div>
+            <h3 class="rm-wave-title"><span class="t-dark">Срединные обеты</span><span class="t-light">Средние</span></h3>
+            <p class="rm-wave-sub">
+              <span class="t-dark">Новые механики: несколько дней на пункт.</span>
+              <span class="t-light">Новые механики: несколько дней на пункт.</span>
+            </p>
+          </div>
+          <span class="rm-wave-count">31</span>
+        </div>
+        <ol class="rm-list">
+          <li class="rm-item"><span class="rm-num">09</span><div><div class="rm-item-title">Экран инвентаря</div><p class="rm-item-text">Отдельный экран со списком стопок, выбором предмета и действиями с ним.</p></div></li>
+          <li class="rm-item"><span class="rm-num">10</span><div><div class="rm-item-title">Быстрые слоты</div><p class="rm-item-text">Хоткеи на зелья и свитки — использовать, не открывая рюкзак.</p></div></li>
+          <li class="rm-item"><span class="rm-num">11</span><div><div class="rm-item-title">Свитки-заклинания</div><p class="rm-item-text">Одноразовые предметы с эффектом: телепорт, огненный шар, лечение.</p></div></li>
+          <li class="rm-item"><span class="rm-num">12</span><div><div class="rm-item-title">Вес и заполненность</div><p class="rm-item-text">Лимит веса и наглядный индикатор рюкзака.</p></div></li>
+          <li class="rm-item"><span class="rm-num">13</span><div><div class="rm-item-title">Туман войны</div><p class="rm-item-text">Запоминание уже исследованных клеток.</p></div></li>
+          <li class="rm-item"><span class="rm-num">14</span><div><div class="rm-item-title">Опасные клетки</div><p class="rm-item-text">Лава, яд, вода и замедление — тайлы с последствиями.</p></div></li>
+          <li class="rm-item"><span class="rm-num">15</span><div><div class="rm-item-title">Ловушки</div><p class="rm-item-text">Шипы, телепорт и сигнализация, поднимающая врагов.</p></div></li>
+          <li class="rm-item"><span class="rm-num">16</span><div><div class="rm-item-title">Секретные двери</div><p class="rm-item-text">Скрытые проходы, которые находятся осмотром.</p></div></li>
+          <li class="rm-item"><span class="rm-num">17</span><div><div class="rm-item-title">Сундуки и контейнеры</div><p class="rm-item-text">Сундуки с лутом и открытие по нажатию.</p></div></li>
+          <li class="rm-item"><span class="rm-num">18</span><div><div class="rm-item-title">Алтари и фонтаны</div><p class="rm-item-text">Одноразовые бонусы и испытания за плату.</p></div></li>
+          <li class="rm-item"><span class="rm-num">19</span><div><div class="rm-item-title">Дальний бой</div><p class="rm-item-text">Стрелки и маги бьют через комнату.</p></div></li>
+          <li class="rm-item"><span class="rm-num">20</span><div><div class="rm-item-title">Лечение и поддержка</div><p class="rm-item-text">Жрецы и зелья у врагов.</p></div></li>
+          <li class="rm-item"><span class="rm-num">21</span><div><div class="rm-item-title">Нейтральные NPC</div><p class="rm-item-text">Мирные обитатели подземелий и диалоги с ними.</p></div></li>
+          <li class="rm-item"><span class="rm-num">22</span><div><div class="rm-item-title">Боссы с фазами</div><p class="rm-item-text">Смена тактики и паттернов по мере боя.</p></div></li>
+          <li class="rm-item"><span class="rm-num">23</span><div><div class="rm-item-title">Состояния</div><p class="rm-item-text">Яд, горение, заморозка, оглушение.</p></div></li>
+          <li class="rm-item"><span class="rm-num">24</span><div><div class="rm-item-title">Приёмы героя</div><p class="rm-item-text">Рывок, блок и удар с разбега.</p></div></li>
+          <li class="rm-item"><span class="rm-num">25</span><div><div class="rm-item-title">Опыт и уровни</div><p class="rm-item-text">Навыки и рост характеристик.</p></div></li>
+          <li class="rm-item"><span class="rm-num">26</span><div><div class="rm-item-title">Пользовательские действия</div><p class="rm-item-text">Свои функции-команды для скриптов.</p></div></li>
+          <li class="rm-item"><span class="rm-num">27</span><div><div class="rm-item-title">Таймеры</div><p class="rm-item-text">Отложенные вызовы и периодические события.</p></div></li>
+          <li class="rm-item"><span class="rm-num">28</span><div><div class="rm-item-title">Скриптовые диалоги</div><p class="rm-item-text">Ветвящиеся беседы с NPC.</p></div></li>
+          <li class="rm-item"><span class="rm-num">29</span><div><div class="rm-item-title">Горячая перезагрузка</div><p class="rm-item-text">Правка Lua без перезапуска игры.</p></div></li>
+          <li class="rm-item"><span class="rm-num">30</span><div><div class="rm-item-title">Консоль Lua в игре</div><p class="rm-item-text">Отладка на лету.</p></div></li>
+          <li class="rm-item"><span class="rm-num">31</span><div><div class="rm-item-title">Скриптовые модули</div><p class="rm-item-text"><code>require</code> для подключения общих .lua-файлов.</p></div></li>
+          <li class="rm-item"><span class="rm-num">32</span><div><div class="rm-item-title">Фоновая музыка</div><p class="rm-item-text">Процедурный музыкальный слой поверх эффектов.</p></div></li>
+          <li class="rm-item"><span class="rm-num">33</span><div><div class="rm-item-title">Реверберация</div><p class="rm-item-text">Эхо пещер и залов.</p></div></li>
+          <li class="rm-item"><span class="rm-num">34</span><div><div class="rm-item-title">Панорама звука</div><p class="rm-item-text">Направление на источник.</p></div></li>
+          <li class="rm-item"><span class="rm-num">35</span><div><div class="rm-item-title">Автосейв</div><p class="rm-item-text">Сохранение на каждом этаже.</p></div></li>
+          <li class="rm-item"><span class="rm-num">36</span><div><div class="rm-item-title">Несколько слотов</div><p class="rm-item-text">Отдельные ячейки сохранений.</p></div></li>
+          <li class="rm-item"><span class="rm-num">37</span><div><div class="rm-item-title">Редактор сущностей и предметов</div><p class="rm-item-text">Таблицы с подсказками.</p></div></li>
+          <li class="rm-item"><span class="rm-num">38</span><div><div class="rm-item-title">Запуск игры из редактора</div><p class="rm-item-text">Экспорт и запуск в один клик.</p></div></li>
+          <li class="rm-item"><span class="rm-num">39</span><div><div class="rm-item-title">Локализация интерфейса</div><p class="rm-item-text">Русский и английский.</p></div></li>
+        </ol>
+      </div>
+
+      <!-- Ступень III: сложные -->
+      <div class="rm-wave">
+        <div class="rm-wave-head">
+          <span class="rm-wave-num">III</span>
+          <div>
+            <h3 class="rm-wave-title"><span class="t-dark">Великие обеты</span><span class="t-light">Сложные</span></h3>
+            <p class="rm-wave-sub">
+              <span class="t-dark">Большие системы: недели работы.</span>
+              <span class="t-light">Большие системы: недели работы.</span>
+            </p>
+          </div>
+          <span class="rm-wave-count">11</span>
+        </div>
+        <ol class="rm-list">
+          <li class="rm-item"><span class="rm-num">40</span><div><div class="rm-item-title">Процедурная генерация уровней</div><p class="rm-item-text">Директива <code>dungeon</code> с семеном: комнаты и коридоры прямо в .rgl.</p></div></li>
+          <li class="rm-item"><span class="rm-num">41</span><div><div class="rm-item-title">Несколько этажей</div><p class="rm-item-text">Лестницы <code>&gt;</code> / <code>&lt;</code> и переходы между картами.</p></div></li>
+          <li class="rm-item"><span class="rm-num">42</span><div><div class="rm-item-title">Динамическое освещение</div><p class="rm-item-text">Источники света, факел героя и тени в пределах видимости.</p></div></li>
+          <li class="rm-item"><span class="rm-num">43</span><div><div class="rm-item-title">Торговля</div><p class="rm-item-text">Лавка, обмен и цены.</p></div></li>
+          <li class="rm-item"><span class="rm-num">44</span><div><div class="rm-item-title">Фракции</div><p class="rm-item-text">Враги воюют друг с другом.</p></div></li>
+          <li class="rm-item"><span class="rm-num">45</span><div><div class="rm-item-title">Призыв существ</div><p class="rm-item-text">Некромантия и питомцы.</p></div></li>
+          <li class="rm-item"><span class="rm-num">46</span><div><div class="rm-item-title">Состояние скриптов в сейвах</div><p class="rm-item-text">Переменные Lua переживают загрузку.</p></div></li>
+          <li class="rm-item"><span class="rm-num">47</span><div><div class="rm-item-title">Сохранение и загрузка</div><p class="rm-item-text">Сериализация <code>Game</code> в файл.</p></div></li>
+          <li class="rm-item"><span class="rm-num">48</span><div><div class="rm-item-title">Откат хода</div><p class="rm-item-text">Undo в песочнице и на экране отладки.</p></div></li>
+          <li class="rm-item"><span class="rm-num">49</span><div><div class="rm-item-title">Редактор карт в браузере</div><p class="rm-item-text">Рисование карты и экспорт в .rgl.</p></div></li>
+          <li class="rm-item"><span class="rm-num">50</span><div><div class="rm-item-title">Веб-сборка игр (WASM)</div><p class="rm-item-text">Публикация игры в браузере.</p></div></li>
+        </ol>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span>
+      <span class="t-dark">rl-engine · лаборатория тёмных экспериментов</span>
+      <span class="t-light">rl-engine · лаборатория светлых экспериментов</span>
+    </span>
+    <span>
+      <span class="t-dark">Memento mori</span><span class="t-light">Lux aeterna</span>
+    </span>
+  </footer>
+
+  <script src="js/theme.js"></script>
+</body>
+</html>

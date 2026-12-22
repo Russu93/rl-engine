@@ -691,6 +691,116 @@ use std::collections::HashSet;
     }
 
     #[test]
+    fn drop_item_places_item_back_on_map() {
+        // Выброшенный предмет уходит из инвентаря и снова лежит на карте.
+        let mut g = Game::new(corridor_items_def(&["gold", "gem"]));
+        g.step(Input::Right); // подбираем gold (2,1)
+        assert_eq!(g.inventory().count_of("gold"), 1);
+        assert_eq!(g.remaining_items(), 1, "на карте остался только gem");
+
+        assert!(g.drop_item("gold", 1), "предмет должен выброситься");
+        assert!(g.inventory().is_empty(), "инвентарь опустел");
+        assert_eq!(g.remaining_items(), 2, "gold снова лежит на карте");
+
+        // Повторный выброс того же предмета невозможен — его нет в рюкзаке.
+        assert!(!g.drop_item("gold", 1));
+    }
+
+    #[test]
+    fn drop_item_rejects_missing_item() {
+        // Выброс того, чего нет в инвентаре, отклоняется и ничего не меняет.
+        let mut g = Game::new(corridor_items_def(&["gold"]));
+        g.step(Input::Right); // подбираем gold
+        assert!(!g.drop_item("missing", 1));
+        assert_eq!(g.inventory().count_of("gold"), 1);
+        assert!(!g.drop_item("gold", 0), "нулевое количество не выбросить");
+    }
+
+    #[test]
+    fn drop_screen_opens_and_drops_stack() {
+        // D открывает экран выброса; Enter выбрасывает стек и закрывает экран.
+        let original = corridor_items_def(&["gold", "gem"]);
+        let mut game = Game::new(original.clone());
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Right); // подбираем gold
+        assert_eq!(game.inventory().count_of("gold"), 1);
+
+        // D открывает экран выброса и не тратит ход.
+        let turn = game.turn;
+        advance(&mut game, &original, &mut screen, Input::Char('d'));
+        assert!(matches!(screen, Screen::Drop { .. }));
+        assert_eq!(game.turn, turn, "открытие выброса не тратит ход");
+        let text = buf_text(&build_app_screen(&game, &screen));
+        assert!(text.contains("Выброс"), "нет заголовка:\n{}", text);
+        assert!(text.contains("Выбросить: gold ×1"), "нет пункта:\n{}", text);
+
+        // Enter выбрасывает стек; инвентарь опустел — экран закрывается.
+        advance(&mut game, &original, &mut screen, Input::Confirm);
+        assert!(matches!(screen, Screen::Playing));
+        assert!(game.inventory().is_empty());
+        assert_eq!(game.remaining_items(), 2, "gold снова на карте");
+    }
+
+    #[test]
+    fn drop_screen_does_not_open_without_items() {
+        // С пустым инвентарём D ничего не открывает.
+        let original = demo_def();
+        let mut game = Game::new(original.clone());
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Char('d'));
+        assert!(matches!(screen, Screen::Playing));
+    }
+
+    #[test]
+    fn stats_screen_shows_hero_and_equipment() {
+        // C открывает экран характеристик: итоговые значения, разбивка
+        // «база + экипировка» и что надето в каждом слоте.
+        let def = equip_corridor_def(&["Sword", "gold"], vec![weapon_recipe("Sword", 2)]);
+        let original = def.clone();
+        let mut game = Game::new(def);
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Right); // подбираем Sword
+        advance(&mut game, &original, &mut screen, Input::Char('e'));
+        advance(&mut game, &original, &mut screen, Input::Confirm); // надеваем Sword
+        advance(&mut game, &original, &mut screen, Input::Back); // закрываем экипировку
+
+        // C открывает характеристики и не тратит ход.
+        let turn = game.turn;
+        advance(&mut game, &original, &mut screen, Input::Char('c'));
+        assert!(matches!(screen, Screen::Stats(_)));
+        assert_eq!(game.turn, turn, "открытие характеристик не тратит ход");
+
+        let text = buf_text(&build_app_screen_with(&game, &screen, Some((80, 30))));
+        assert!(text.contains("Характеристики"), "нет заголовка:\n{}", text);
+        assert!(text.contains("Герой: Hero"), "нет имени героя:\n{}", text);
+        assert!(text.contains("HP: 10/10"), "нет HP:\n{}", text);
+        assert!(text.contains("Атака: 5 (3 + 2)"), "нет атаки с бонусом:\n{}", text);
+        assert!(text.contains("Защита: 1 (1 + 0)"), "нет защиты:\n{}", text);
+        assert!(text.contains("Оружие: Sword (+2 атк, +0 защ, +0 HP)"), "нет слота оружия:\n{}", text);
+        assert!(text.contains("Броня: пусто"), "нет пустого слота брони:\n{}", text);
+        assert!(text.contains("Аксессуар: пусто"), "нет пустого слота аксессуара:\n{}", text);
+
+        // Enter (кнопка «Закрыть») возвращает к партии.
+        advance(&mut game, &original, &mut screen, Input::Confirm);
+        assert!(matches!(screen, Screen::Playing));
+    }
+
+    #[test]
+    fn stats_screen_closes_on_back() {
+        // Esc тоже закрывает экран характеристик; без экипировки экран
+        // всё равно открывается и показывает нулевые бонусы.
+        let original = demo_def();
+        let mut game = Game::new(original.clone());
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Char('c'));
+        assert!(matches!(screen, Screen::Stats(_)));
+        let text = buf_text(&build_app_screen_with(&game, &screen, Some((80, 30))));
+        assert!(text.contains("Атака: 3 (3 + 0)"), "нет атаки без бонусов:\n{}", text);
+        advance(&mut game, &original, &mut screen, Input::Back);
+        assert!(matches!(screen, Screen::Playing));
+    }
+
+    #[test]
     fn victory_shows_game_over_dialog_and_replays() {
         let original = demo_def();
         let mut game = Game::new(original.clone());
