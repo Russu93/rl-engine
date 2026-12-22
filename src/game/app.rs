@@ -272,6 +272,9 @@ fn item_summary(game: &Game, name: &str) -> String {
     if let Some(heal) = game.healable_stacks().into_iter().find(|(n, _, _)| n == name) {
         return format!("лечебное, +{} HP", heal.1);
     }
+    if let Some(effect) = game.scroll_effect(name) {
+        return format!("свиток: {}", effect.description());
+    }
     if let Some(recipe) = game.equip_recipe(name) {
         let mut parts = Vec::new();
         if recipe.atk_bonus != 0 {
@@ -319,6 +322,10 @@ fn use_quick_slot(game: &mut Game, slot: usize) {
 fn use_item(game: &mut Game, name: &str) {
     if game.heal_amount(name) > 0 {
         game.drink_potion(name);
+        return;
+    }
+    if game.scroll_effect(name).is_some() {
+        game.use_scroll(name);
         return;
     }
     if game.equip_recipe(name).is_some() {
@@ -441,7 +448,7 @@ fn help_dialog() -> Dialog {
         .line("P — зелья (выпить лечебный предмет)")
         .line("D — выбросить предмет из инвентаря")
         .line("C — характеристики героя и экипировки")
-        .line("I — инвентарь: осмотреть, надеть, выпить, выбросить")
+        .line("I — инвентарь: осмотреть, надеть, выпить, свиток, выбросить")
         .line("1..9 — быстрые слоты: использовать предмет сразу")
         .line("Enter или пробел — подтвердить выбор")
         .line("1..9 — быстрый выбор пункта меню")

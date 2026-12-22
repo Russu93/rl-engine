@@ -35,6 +35,7 @@ use crate::entity::{Ai, Entity};
 use crate::equipment::{EquipRecipe, EquipSlot};
 use crate::game::{GameDef, Victory};
 use crate::map::GameMap;
+use crate::scroll::ScrollDef;
 use crate::tile::{color_by_name, Surface, TileDef};
 use crate::ui::Theme;
 use std::path::Path;
@@ -69,6 +70,7 @@ pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, Str
     let mut equip: Vec<EquipRecipe> = Vec::new();
     let mut keys: Vec<KeyDef> = Vec::new();
     let mut doors: Vec<DoorDef> = Vec::new();
+    let mut scrolls: Vec<ScrollDef> = Vec::new();
     let mut player_id: Option<u32> = None;
     let mut intro: Vec<String> = Vec::new();
     // Скрипты могут быть несколькими (модульность): файлы склеиваются в один
@@ -200,7 +202,7 @@ pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, Str
             }
             "entity" => {
                 // Сущность на карте. id присваивается по порядку (1-based).
-                let (e, is_player, recipe, key) =
+                let (e, is_player, recipe, key, scroll) =
                     parse_entity(&tokens, entities.len() as u32 + 1, &tiles)?;
                 // Запоминаем id игрока (должен быть ровно один).
                 if is_player {
@@ -213,6 +215,10 @@ pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, Str
                 // Предмет-ключ заводит описание ключа (замок -> имя предмета).
                 if let Some(k) = key {
                     keys.push(k);
+                }
+                // Свиток заводит описание свитка (эффект -> имя предмета).
+                if let Some(s) = scroll {
+                    scrolls.push(s);
                 }
                 entities.push(e);
             }
@@ -301,6 +307,7 @@ pub fn parse_with_base(source: &str, base: Option<&Path>) -> Result<GameDef, Str
         equip,
         keys,
         doors,
+        scrolls,
     })
 }
 
@@ -375,10 +382,10 @@ fn parse_entity(
     tokens: &[String],
     id: u32,
     tiles: &[TileDef],
-) -> Result<(Entity, bool, Option<EquipRecipe>, Option<KeyDef>), String> {
+) -> Result<(Entity, bool, Option<EquipRecipe>, Option<KeyDef>, Option<ScrollDef>), String> {
     if tokens.len() < 5 {
         return Err(
-            "entity: expected: entity <tile_id|tile_name> <name> <x> <y> [hp N] [atk N] [def N] [player] [item] [hostile] [heal N] [key <lock>] [equip slot <weapon|armor|trinket>]"
+            "entity: expected: entity <tile_id|tile_name> <name> <x> <y> [hp N] [atk N] [def N] [player] [item] [hostile] [heal N] [key <lock>] [scroll <heal|fireball|teleport> [N]] [equip slot <weapon|armor|trinket>]"
                 .into(),
         );
     }
@@ -404,6 +411,9 @@ fn parse_entity(
     let mut is_item = false;
     let mut heal_val: Option<i32> = None;
     let mut key_lock: Option<String> = None;
+    // Свиток: имя эффекта и необязательный параметр (сила: HP или радиус).
+    let mut scroll_name: Option<String> = None;
+    let mut scroll_power: Option<i32> = None;
     let mut ai = Ai::Static;
     let mut is_equip = false;
     let mut equip_slot: Option<EquipSlot> = None;
@@ -478,6 +488,37 @@ fn parse_entity(
                 key_lock = Some(lock);
                 k += 2;
             }
+            "scroll" => {
+                // scroll <heal|fireball|teleport> [N] — эффект свитка.
+                // N обязателен для heal (сколько HP) и fireball (радиус).
+                let effect = tokens
+                    .get(k + 1)
+                    .ok_or("entity: scroll needs an effect (heal|fireball|teleport)")?
+                    .clone();
+                // Параметр ищем только если следующий токен — неотрицательное
+                // число (иначе это следующий флаг, например `item`).
+                let power: Option<i32> = tokens
+                    .get(k + 2)
+                    .and_then(|v| v.parse().ok())
+                    .filter(|v: &i32| *v >= 0);
+                crate::scroll::ScrollEffect::by_name(&effect, power).ok_or_else(|| {
+                    if matches!(effect.as_str(), "heal" | "fireball") {
+                        format!(
+                            "entity: scroll '{}' needs a power value (e.g. scroll {} 5)",
+                            effect, effect
+                        )
+                    } else {
+                        format!(
+                            "entity: unknown scroll effect '{}'; available: heal, fireball, teleport",
+                            effect
+                        )
+                    }
+                })?;
+                scroll_name = Some(effect);
+                scroll_power = power;
+                // Сдвигаемся на имя эффекта + параметр (если он был).
+                k += if power.is_some() { 3 } else { 2 };
+            }
             "equip" => {
                 is_equip = true;
                 k += 1;
@@ -530,6 +571,16 @@ fn parse_entity(
         lock,
     });
 
+    // Свиток — одноразовый подбираемый предмет с эффектом.
+    if scroll_name.is_some() && !is_item {
+        return Err("entity: 'scroll' requires the 'item' flag".into());
+    }
+    let scroll_def = scroll_name.map(|effect_name| ScrollDef {
+        name: name.clone(),
+        effect: crate::scroll::ScrollEffect::by_name(&effect_name, scroll_power)
+            .expect("scroll effect validated during flag parsing"),
+    });
+
     // Характеристики сущности: у экипируемого предмета атаки/защиты нет.
     let (hp, max_hp, attack, defense) = if recipe.is_some() {
         (1, 1, 0, 0)
@@ -554,7 +605,7 @@ fn parse_entity(
         heal,
         ai,
     };
-    Ok((e, is_player, recipe, key_def))
+    Ok((e, is_player, recipe, key_def, scroll_def))
 }
 
 /// Разбивает строку на токены по пробелам, уважая двойные кавычки.
@@ -1001,5 +1052,80 @@ mod tests {
         let src2 = src.replace("entity goblin Goblin 2 1 key red", "entity goblin Goblin 2 1 item key");
         let err = parse(&src2).expect_err("key без замка должен падать");
         assert!(err.contains("lock"), "непонятная ошибка: {}", err);
+    }
+
+    /// Минимальный `.rgl` со свитками всех трёх эффектов.
+    fn scroll_test_src() -> String {
+        [
+            "game \"Scroll test\"",
+            "size 7 3",
+            "tile floor . gray walk see",
+            "tile wall  # dark_gray solid opaque",
+            "tile hero  @ yellow walk see",
+            "tile goblin g red walk see",
+            "tile scroll s cyan walk see",
+            "map {",
+            "\"#######\"",
+            "\"#@..g.s\"",
+            "\"#######\"",
+            "}",
+            "entity hero Hero 1 1 hp 10 atk 3 def 1 player",
+            "entity goblin Goblin 4 1 hp 4 atk 2 def 0 hostile",
+            "entity scroll HealScroll 6 1 item scroll heal 5",
+            "entity scroll FireScroll 6 2 item scroll fireball 2",
+            "entity scroll WarpScroll 6 2 item scroll teleport",
+        ]
+        .join("\n")
+    }
+
+    #[test]
+    fn scroll_flag_parses_effects() {
+        // Флаг `scroll` заводят описания свитков в GameDef.
+        let def = parse(&scroll_test_src()).expect("parse");
+        assert_eq!(def.scrolls.len(), 3);
+        assert_eq!(def.scrolls[0].name, "HealScroll");
+        assert_eq!(def.scrolls[0].effect, crate::scroll::ScrollEffect::Heal { power: 5 });
+        assert_eq!(def.scrolls[1].name, "FireScroll");
+        assert_eq!(def.scrolls[1].effect, crate::scroll::ScrollEffect::Fireball { power: 2 });
+        assert_eq!(def.scrolls[2].name, "WarpScroll");
+        assert_eq!(def.scrolls[2].effect, crate::scroll::ScrollEffect::Teleport);
+        // Свитки — подбираемые предметы.
+        for e in def.entities.iter().filter(|e| e.name.ends_with("Scroll")) {
+            assert!(e.is_item, "{} должен быть предметом", e.name);
+        }
+        // Игра без свитков.
+        let plain = scroll_test_src()
+            .replace("entity scroll HealScroll 6 1 item scroll heal 5\n", "")
+            .replace("entity scroll FireScroll 6 2 item scroll fireball 2\n", "")
+            .replace("entity scroll WarpScroll 6 2 item scroll teleport", "");
+        let def2 = parse(&plain).expect("parse без свитков");
+        assert!(def2.scrolls.is_empty());
+    }
+
+    #[test]
+    fn scroll_validation() {
+        let base = scroll_test_src();
+        // `scroll` — только у подбираемого предмета.
+        let bad = base.replace(
+            "entity scroll HealScroll 6 1 item scroll heal 5",
+            "entity goblin Goblin 6 1 scroll heal 5",
+        );
+        let err = parse(&bad).expect_err("scroll без item должен падать");
+        assert!(err.contains("item"), "непонятная ошибка: {}", err);
+        // Неизвестный эффект.
+        let bad = base.replace("scroll heal 5", "scroll lightning 5");
+        let err = parse(&bad).expect_err("неизвестный эффект должен падать");
+        assert!(err.contains("unknown scroll effect"), "непонятная ошибка: {}", err);
+        // heal/fireball без параметра силы.
+        let bad = base.replace("scroll heal 5", "scroll heal");
+        let err = parse(&bad).expect_err("heal без силы должен падать");
+        assert!(err.contains("power"), "непонятная ошибка: {}", err);
+        let bad = base.replace("scroll fireball 2", "scroll fireball");
+        let err = parse(&bad).expect_err("fireball без силы должен падать");
+        assert!(err.contains("power"), "непонятная ошибка: {}", err);
+        // Отрицательная сила — не параметр эффекта (а следующий флаг/конец).
+        let bad = base.replace("scroll heal 5", "scroll heal -5");
+        let err = parse(&bad).expect_err("отрицательная сила должна падать");
+        assert!(err.contains("power"), "непонятная ошибка: {}", err);
     }
 }

@@ -6,6 +6,7 @@ use crate::doors::{DoorDef, KeyDef};
 use crate::entity::{Ai, Entity};
 use crate::equipment::{EquipRecipe, EquipSlot};
 use crate::map::GameMap;
+use crate::scroll::{ScrollDef, ScrollEffect};
 use crate::script;
 use crate::sound::{self, Sfx};
 use crate::term::{Input, ScreenBuffer};
@@ -53,6 +54,7 @@ use std::collections::HashSet;
             equip: vec![],
             keys: vec![],
             doors: vec![],
+        scrolls: vec![],
         }
     }
 
@@ -105,6 +107,7 @@ use std::collections::HashSet;
             equip: vec![],
             keys: vec![],
             doors: vec![],
+        scrolls: vec![],
         }
     }
 
@@ -339,6 +342,7 @@ use std::collections::HashSet;
             equip: vec![],
             keys: vec![],
             doors: vec![],
+        scrolls: vec![],
         }
     }
 
@@ -393,6 +397,210 @@ use std::collections::HashSet;
         assert_eq!(stacks[0].2, 2, "в стеке два зелья");
     }
 
+    /// Карта-коридор со свитками-заклинаниями для тестов `use_scroll`.
+    ///
+    /// Раскладка строки: `#@ss..b` — герой в (1,1), свитки в (2,1), (3,1), ...
+    /// Враг `Bat` (hp 2) в (4,1) — рядом, чтобы огненный шар его доставал.
+    /// Свитки задаются списком `(имя, эффект)`; описания заводятся в
+    /// [`GameDef::scrolls`].
+    fn scroll_corridor_def(scrolls: &[(&str, ScrollEffect)]) -> GameDef {
+        let width = scrolls.len() + 8;
+        let tiles = vec![
+            TileDef::new('.', Color::new(150, 150, 150), "floor"),
+            TileDef::new('#', Color::new(100, 100, 100), "wall").walkable(false).transparent(false),
+            TileDef::new('@', Color::new(255, 255, 100), "hero"),
+            TileDef::new('s', Color::new(120, 200, 255), "scroll"),
+            TileDef::new('b', Color::new(200, 120, 200), "bat"),
+        ];
+        let mut rows = vec!["#".repeat(width)];
+        let mut mid = String::from("#");
+        mid.push_str(&".".repeat(width - 2));
+        mid.push('#');
+        rows.push(mid);
+        rows.push("#".repeat(width));
+        let map = GameMap::from_rows(&rows, &tiles);
+        let mut entities = vec![
+            Entity { id: 1, tile: 2, x: 1, y: 1, hp: 10, max_hp: 10, attack: 3, defense: 1, name: "Hero".into(), is_player: true, is_item: false, heal: 0, ai: Ai::Static },
+        ];
+        for (i, (name, _)) in scrolls.iter().enumerate() {
+            entities.push(Entity {
+                id: 100 + i as u32,
+                tile: 3,
+                x: 2 + i as i32,
+                y: 1,
+                hp: 1, max_hp: 1, attack: 0, defense: 0,
+                name: (*name).into(),
+                is_player: false, is_item: true, heal: 0, ai: Ai::Static,
+            });
+        }
+        // Летучая мышь рядом — враг для огненного шара и условия победы.
+        entities.push(Entity {
+            id: 200,
+            tile: 4,
+            x: 4,
+            y: 1,
+            hp: 2, max_hp: 2, attack: 1, defense: 0,
+            name: "Bat".into(),
+            is_player: false, is_item: false, heal: 0, ai: Ai::Hostile,
+        });
+        let scroll_defs = scrolls
+            .iter()
+            .map(|(name, effect)| ScrollDef { name: (*name).into(), effect: *effect })
+            .collect();
+        GameDef {
+            name: "scroll-test".into(),
+            width,
+            height: 3,
+            vision_radius: 4,
+            tiles,
+            map,
+            entities,
+            player_id: 1,
+            victory: Victory::KillAllHostiles,
+            intro: vec![],
+            script: None,
+            theme: ui::Theme::default(),
+            equip: vec![],
+            keys: vec![],
+            doors: vec![],
+            scrolls: scroll_defs,
+        }
+    }
+
+    #[test]
+    fn use_scroll_heal_heals_and_consumes() {
+        // Лечащий свиток: тратится, лечит, описание эффекта доступно.
+        let mut def = scroll_corridor_def(&[("HealScroll", ScrollEffect::Heal { power: 5 })]);
+        def.entities[0].hp = 4; // герой уже ранен: 4 из 10
+        let mut g = Game::new(def);
+        g.step(Input::Right); // подбираем HealScroll в (2,1)
+        assert_eq!(g.inventory().count_of("HealScroll"), 1);
+        assert_eq!(
+            g.scroll_effect("HealScroll"),
+            Some(ScrollEffect::Heal { power: 5 })
+        );
+        assert!(g.use_scroll("HealScroll"));
+        assert_eq!(g.player().hp, 9, "4 + 5 = 9");
+        assert!(!g.inventory().has("HealScroll"), "свиток потрачен");
+        assert!(
+            g.log.iter().any(|l| l.contains("лечение +5 HP")),
+            "нет описания эффекта: {:?}",
+            g.log
+        );
+    }
+
+    #[test]
+    fn use_scroll_heal_refuses_when_full_or_missing() {
+        // Полное HP — свиток не тратится; неизвестный предмет — отказ.
+        let def = scroll_corridor_def(&[("HealScroll", ScrollEffect::Heal { power: 5 })]);
+        let mut g = Game::new(def);
+        g.step(Input::Right); // подбираем HealScroll
+        // Герой полон (10/10) — свиток не нужен.
+        assert!(!g.use_scroll("HealScroll"));
+        assert_eq!(g.inventory().count_of("HealScroll"), 1, "свиток не потрачен");
+        // Свитка с таким именем нет вообще.
+        assert!(!g.use_scroll("FireScroll"));
+    }
+
+    #[test]
+    fn use_scroll_fireball_kills_nearby_enemy() {
+        // Огненный шар (радиус 2) сжигает врага рядом; победа по KillAllHostiles.
+        let def = scroll_corridor_def(&[("FireScroll", ScrollEffect::Fireball { power: 2 })]);
+        let mut g = Game::new(def);
+        g.step(Input::Right); // (2,1): подбираем свиток; Bat шагает ближе
+        assert!(g.use_scroll("FireScroll"));
+        assert_eq!(g.player().hp, 10, "огненный шар не задел героя");
+        assert!(
+            g.log.iter().any(|l| l.contains("Bat повержен")),
+            "враг не сгорел: {:?}",
+            g.log
+        );
+        assert!(g.over && g.won, "победа после сжигания последнего врага");
+        assert!(!g.inventory().has("FireScroll"), "свиток потрачен");
+    }
+
+    #[test]
+    fn use_scroll_fireball_misses_distant_enemies() {
+        // Враг вне радиуса — свиток тратится, но никого не задевает.
+        let mut def = scroll_corridor_def(&[("FireScroll", ScrollEffect::Fireball { power: 0 })]);
+        // Отодвинем врага подальше от героя (радиус 0 — только клетка героя).
+        let bat = def.entities.iter().position(|e| e.name == "Bat").unwrap();
+        def.entities[bat].x = (def.width - 2) as i32;
+        let mut g = Game::new(def);
+        g.step(Input::Right); // подбираем свиток
+        assert!(g.use_scroll("FireScroll"));
+        assert!(
+            g.log.iter().any(|l| l.contains("никого не задел")),
+            "нет записи о промахе: {:?}",
+            g.log
+        );
+        assert!(!g.over, "игра продолжается");
+    }
+
+    #[test]
+    fn use_scroll_teleport_moves_hero_to_free_cell() {
+        // Телепорт: герой переносится в проходимую свободную клетку коридора.
+        let def = scroll_corridor_def(&[("WarpScroll", ScrollEffect::Teleport)]);
+        let mut g = Game::new(def);
+        g.step(Input::Right); // (2,1): подбираем WarpScroll
+        let before = (g.player().x, g.player().y);
+        assert!(g.use_scroll("WarpScroll"));
+        let (nx, ny) = (g.player().x, g.player().y);
+        assert_ne!((nx, ny), before, "герой не телепортировался");
+        assert_eq!(ny, 1, "телепорт внутри коридора");
+        assert!(
+            g.def.map.walkable(&g.def.tiles, nx, ny),
+            "телепорт в непроходимую клетку"
+        );
+        assert!(
+            g.def.entities.iter().filter(|e| e.alive() && !e.is_player && !e.is_item).all(|e| (e.x, e.y) != (nx, ny)),
+            "телепорт поверх существа"
+        );
+        assert!(!g.inventory().has("WarpScroll"), "свиток потрачен");
+    }
+
+    #[test]
+    fn use_scroll_fires_on_use_scroll_event() {
+        // Событие on_use_scroll: скрипт видит имя предмета и эффект.
+        let mut def = scroll_corridor_def(&[("HealScroll", ScrollEffect::Heal { power: 5 })]);
+        def.entities[0].hp = 4;
+        def.script = Some(
+            "function on_use_scroll(world, item, effect) world.say('свиток ' .. item .. ': ' .. effect) end"
+                .into(),
+        );
+        let mut g = Game::new(def);
+        g.step(Input::Right); // подбираем HealScroll
+        assert!(g.use_scroll("HealScroll"));
+        assert!(
+            g.log.iter().any(|l| l.contains("свиток HealScroll: лечение +5 HP")),
+            "no on_use_scroll log: {:?}",
+            g.log
+        );
+    }
+
+    #[test]
+    fn scroll_stacks_lists_scrolls_with_descriptions() {
+        // scroll_stacks: только свитки, с описанием эффекта и количеством.
+        let mut def = scroll_corridor_def(&[
+            ("HealScroll", ScrollEffect::Heal { power: 5 }),
+            ("WarpScroll", ScrollEffect::Teleport),
+        ]);
+        // Уберём врага: он мешал бы подбору второго свитка.
+        def.entities.retain(|e| e.name != "Bat");
+        def.victory = Victory::CollectAllItems;
+        let mut g = Game::new(def);
+        g.step(Input::Right); // HealScroll
+        g.step(Input::Right); // WarpScroll
+        let stacks = g.scroll_stacks();
+        assert_eq!(stacks.len(), 2);
+        assert_eq!(stacks[0].0, "HealScroll");
+        assert_eq!(stacks[0].1, "лечение +5 HP");
+        assert_eq!(stacks[1].0, "WarpScroll");
+        assert_eq!(stacks[1].1, "телепорт");
+        // Подобранный Bat — не свиток (проверяем на сущности карты).
+        assert!(g.scroll_effect("Bat").is_none());
+    }
+
     /// Карта-коридор с запертой дверью и ключом от неё.
     ///
     /// Раскладка строки: `#@kD..b` — герой в (1,1), ключ в (2,1), запертая
@@ -438,6 +646,7 @@ use std::collections::HashSet;
             equip: vec![],
             keys: vec![KeyDef { name: "RedKey".into(), lock: "red".into() }],
             doors: vec![DoorDef { lock: "red".into(), tile: 3, open_tile: 4 }],
+            scrolls: vec![],
         }
     }
 
@@ -986,6 +1195,50 @@ use std::collections::HashSet;
             "нет записи о пустом слоте: {:?}",
             game.log
         );
+    }
+
+    #[test]
+    fn inventory_screen_uses_scroll() {
+        // Enter на свитке в инвентаре: эффект срабатывает, стек расходуется.
+        let mut def = scroll_corridor_def(&[("HealScroll", ScrollEffect::Heal { power: 5 })]);
+        def.entities[0].hp = 4;
+        let original = def.clone();
+        let mut game = Game::new(def);
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Right); // подбираем свиток
+        advance(&mut game, &original, &mut screen, Input::Char('i'));
+        assert!(matches!(screen, Screen::Inventory { .. }));
+        // В меню видно описание эффекта свитка.
+        let text = buf_text(&build_app_screen_with(&game, &screen, Some((80, 30))));
+        assert!(
+            text.contains("HealScroll ×1 — свиток: лечение +5 HP"),
+            "нет свитка в инвентаре:\n{}",
+            text
+        );
+        // Enter: свиток срабатывает, пустой инвентарь закрывает экран.
+        advance(&mut game, &original, &mut screen, Input::Confirm);
+        assert_eq!(game.player().hp, 9, "свиток не сработал из инвентаря");
+        assert!(game.inventory().is_empty());
+        assert!(matches!(screen, Screen::Playing), "пустой инвентарь закрывает экран");
+    }
+
+    #[test]
+    fn quick_slot_uses_scroll() {
+        // «1» на свитке: эффект срабатывает без открытия экрана.
+        let def = scroll_corridor_def(&[("FireScroll", ScrollEffect::Fireball { power: 2 })]);
+        let original = def.clone();
+        let mut game = Game::new(def);
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Right); // подбираем свиток
+        let turn = game.turn;
+        advance(&mut game, &original, &mut screen, Input::Char('1'));
+        assert!(
+            game.log.iter().any(|l| l.contains("Bat повержен")),
+            "свиток не сработал быстрым слотом: {:?}",
+            game.log
+        );
+        assert!(matches!(screen, Screen::Playing), "быстрый слот не открывает экран");
+        assert_eq!(game.turn, turn, "быстрый слот не тратит ход");
     }
 
     #[test]
@@ -1612,6 +1865,7 @@ fn big_map_def() -> GameDef {
         equip: vec![],
         keys: vec![],
         doors: vec![],
+        scrolls: vec![],
     }
 }
 

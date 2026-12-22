@@ -427,6 +427,9 @@ impl Script {
             EventArgs::Drop { item, count, x, y } => {
                 handler.call::<()>((world, item.as_str(), *count, *x, *y))
             }
+            EventArgs::UseScroll { item, effect } => {
+                handler.call::<()>((world, item.as_str(), effect.as_str()))
+            }
             EventArgs::End { won } => handler.call::<()>((world, *won)),
         };
         result.map_err(|e| format!("{}: {}", event, e))

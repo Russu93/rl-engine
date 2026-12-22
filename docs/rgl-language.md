@@ -195,7 +195,7 @@ map {
 
 ```text
 entity <тайл> <имя> <x> <y> [hp N] [max_hp N] [atk N] [def N] [player] [item] [hostile]
-       [heal N] [key <замок>] [equip slot <weapon|armor|trinket>]
+       [heal N] [key <замок>] [scroll <heal|fireball|teleport> [N]] [equip slot <weapon|armor|trinket>]
 ```
 
 * `<тайл>` — имя тайла (или его числовой индекс) — задаёт символ и цвет;
@@ -214,6 +214,13 @@ entity <тайл> <имя> <x> <y> [hp N] [max_hp N] [atk N] [def N] [player] [i
   восстанавливает `N` HP; экран зелий открывается по `P`;
 * `key <замок>` — ключ от запертой двери (только вместе с `item`): подходит
   к двери с тем же замком и расходуется при открытии;
+* `scroll <эффект> [N]` — свиток-заклинание (только вместе с `item`):
+  одноразовый предмет, который расходуется при использовании. Эффекты:
+  `heal N` — восстановить `N` HP (как зелье, но тратится всегда),
+  `fireball N` — поджечь всех врагов в радиусе `N` клеток от героя
+  (урон `N + 1`, игнорирует защиту), `teleport` — перенести героя в
+  случайную свободную клетку. Свитки используются из инвентаря (`I`)
+  или быстрым слотом (`1..9`);
 * `equip slot <weapon|armor|trinket>` — экипируемый предмет: надеть можно
   клавишей `E`. У такого предмета `atk`/`def`/`hp` — это **бонусы** к
   характеристикам героя, а не его собственные (экран экипировки — `E`).
@@ -225,6 +232,8 @@ entity gold   Gold   21 3  item
 entity potion Potion 19 5  item heal 5
 entity sword  Sword  12 3  item equip slot weapon atk 2
 entity key    RedKey 5 4   item key red
+entity scroll FireScroll 8 6  item scroll fireball 2
+entity scroll WarpScroll 9 6  item scroll teleport
 ```
 
 Идентификаторы сущностей присваиваются по порядку (1, 2, 3, …); игрок
@@ -337,7 +346,7 @@ entity gold  Gold  17 2 item
 | [`examples/door_demo.rgl`](../examples/door_demo.rgl) | ключи и двери: цепочка из двух замков |
 | [`examples/inventory_script_demo.rgl`](../examples/inventory_script_demo.rgl) | Lua управляет рюкзаком и дверями |
 | [`examples/script_demo.rgl`](../examples/script_demo.rgl) | Lua: подземелье мстит за золото |
-| [`examples/ashen_crypt.rgl`](../examples/ashen_crypt.rgl) | `theme inferno`, поверхности, все 16 событий Lua |
+| [`examples/ashen_crypt.rgl`](../examples/ashen_crypt.rgl) | `theme inferno`, поверхности, 12 событий Lua |
 | [`examples/hollow_depths.rgl`](../examples/hollow_depths.rgl) | большая игра: 5 зон, 27 предметов, 22 врага, босс |
 | [`examples/bone_king.rgl`](../examples/bone_king.rgl) | итог [гайда первого проекта](first-project-guide.md) |
 
@@ -363,6 +372,9 @@ entity gold  Gold  17 2 item
 | `entity: unknown slot '...'` | неизвестный слот (только `weapon`/`armor`/`trinket`) |
 | `entity: 'key' requires the 'item' flag` | `key <замок>` без `item` |
 | `entity: key needs a lock name` | `key` без имени замка |
+| `entity: 'scroll' requires the 'item' flag` | `scroll <эффект>` без `item` |
+| `entity: unknown scroll effect '...'` | неизвестный эффект (только `heal`/`fireball`/`teleport`) |
+| `entity: scroll '...' needs a power value` | `heal`/`fireball` без числа силы |
 | `door: expected: door <lock> <tile> <open-tile>` | слишком мало токенов в `door` |
 | `door: unknown tile '...'` | тайл двери не объявлен |
 | `door: tile '...' must be solid` | закрытая дверь проходима |

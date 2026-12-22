@@ -98,6 +98,10 @@ pub enum EventArgs {
     Drink { item: String, heal: i32 },
     /// Игрок выбросил `count` предметов `item` на клетку `(x, y)`.
     Drop { item: String, count: u32, x: i32, y: i32 },
+    /// Игрок использовал свиток-заклинание `item` с эффектом `effect`
+    /// (человекочитаемое описание: «лечение +5 HP», «огненный шар (радиус 2)»,
+    /// «телепорт»).
+    UseScroll { item: String, effect: String },
     /// Игра закончилась (`won` — победа ли это).
     End { won: bool },
 }

@@ -31,6 +31,9 @@
 //!            name u16 длина + utf8, lock u16 длина + utf8
 //! doors   u16 количество, затем для каждой двери (v6):
 //!            lock u16 длина + utf8, tile u16, open_tile u16
+//! scrolls u16 количество, затем для каждого свитка (v7):
+//!            name u16 длина + utf8, effect u8 (0 = heal, 1 = fireball,
+//!            2 = teleport), power i16
 //! ```
 //!
 //! Поверхность тайла (камень/мягкая/влажная) упакована в биты 2–3 байта
@@ -38,12 +41,14 @@
 //! Рецепты экипировки (v4) в v1–v3 отсутствуют и читаются как пустой список.
 //! Лечение предмета (v5) в v1–v4 отсутствует и читается как 0.
 //! Ключи и двери (v6) в v1–v5 отсутствуют и читаются как пустые списки.
+//! Свитки-заклинания (v7) в v1–v6 отсутствуют и читаются как пустой список.
 
 use crate::doors::{DoorDef, KeyDef};
 use crate::entity::{Ai, Entity};
 use crate::equipment::{EquipRecipe, EquipSlot};
 use crate::game::{GameDef, Victory};
 use crate::map::GameMap;
+use crate::scroll::ScrollDef;
 use crate::tile::{Color, Surface, TileDef};
 use crate::ui::Theme;
 
@@ -54,8 +59,9 @@ const MAGIC: &[u8; 4] = b"RLPK";
 /// v3 добавляет цветовую тему и поверхности тайлов;
 /// v4 добавляет рецепты экипируемых предметов;
 /// v5 добавляет лечение предмета (`heal`) у сущностей;
-/// v6 добавляет ключи и запертые двери.
-const VERSION: u16 = 6;
+/// v6 добавляет ключи и запертые двери;
+/// v7 добавляет свитки-заклинания.
+const VERSION: u16 = 7;
 
 /// Записывает строку в выходной буфер: длина (u16) + UTF-8 байты.
 fn write_str(out: &mut Vec<u8>, s: &str) {
@@ -215,6 +221,21 @@ pub fn pack(def: &GameDef) -> Vec<u8> {
         write_str(&mut out, &d.lock);
         out.extend_from_slice(&d.tile.to_le_bytes());
         out.extend_from_slice(&d.open_tile.to_le_bytes());
+    }
+
+    // --- Свитки-заклинания (формат v7) ---
+    // Имя предмета и эффект: вид (0 = heal, 1 = fireball, 2 = teleport)
+    // плюс сила (HP для heal, радиус для fireball; у teleport — 0).
+    out.extend_from_slice(&(def.scrolls.len() as u16).to_le_bytes());
+    for s in &def.scrolls {
+        write_str(&mut out, &s.name);
+        let (kind, power) = match s.effect {
+            crate::scroll::ScrollEffect::Heal { power } => (0u8, power),
+            crate::scroll::ScrollEffect::Fireball { power } => (1u8, power),
+            crate::scroll::ScrollEffect::Teleport => (2u8, 0),
+        };
+        out.push(kind);
+        out.extend_from_slice(&(power as i16).to_le_bytes());
     }
 
     out
@@ -428,6 +449,28 @@ pub fn unpack(buf: &[u8]) -> Result<GameDef, String> {
         (Vec::new(), Vec::new())
     };
 
+    // --- Свитки-заклинания (только в формате v7) ---
+    // В v1–v6 поля нет — свитков в игре не было.
+    let scrolls = if version >= 7 {
+        let count = read_u16(buf, &mut pos)? as usize;
+        let mut scrolls = Vec::with_capacity(count);
+        for _ in 0..count {
+            let name = read_str(buf, &mut pos)?;
+            let kind = read_u8(buf, &mut pos)?;
+            let power = read_i16(buf, &mut pos)? as i32;
+            let effect = match kind {
+                0 => crate::scroll::ScrollEffect::Heal { power },
+                1 => crate::scroll::ScrollEffect::Fireball { power },
+                2 => crate::scroll::ScrollEffect::Teleport,
+                b => return Err(format!("unknown scroll effect {} in pack", b)),
+            };
+            scrolls.push(ScrollDef { name, effect });
+        }
+        scrolls
+    } else {
+        Vec::new()
+    };
+
     Ok(GameDef {
         name,
         width,
@@ -444,6 +487,7 @@ pub fn unpack(buf: &[u8]) -> Result<GameDef, String> {
         equip,
         keys,
         doors,
+        scrolls,
     })
 }
 
@@ -629,6 +673,35 @@ mod tests {
         let back2 = unpack(&pack(&demo_def())).expect("unpack");
         assert!(back2.keys.is_empty());
         assert!(back2.doors.is_empty());
+    }
+
+    #[test]
+    fn scrolls_roundtrip() {
+        // Свитки-заклинания (v7) должны пережить бинарный round-trip.
+        let mut def = demo_def();
+        def.scrolls = vec![
+            ScrollDef {
+                name: "HealScroll".into(),
+                effect: crate::scroll::ScrollEffect::Heal { power: 5 },
+            },
+            ScrollDef {
+                name: "FireScroll".into(),
+                effect: crate::scroll::ScrollEffect::Fireball { power: 2 },
+            },
+            ScrollDef {
+                name: "WarpScroll".into(),
+                effect: crate::scroll::ScrollEffect::Teleport,
+            },
+        ];
+        let back = unpack(&pack(&def)).expect("unpack");
+        assert_eq!(back.scrolls.len(), 3);
+        assert_eq!(back.scrolls[0].name, "HealScroll");
+        assert_eq!(back.scrolls[0].effect, crate::scroll::ScrollEffect::Heal { power: 5 });
+        assert_eq!(back.scrolls[1].effect, crate::scroll::ScrollEffect::Fireball { power: 2 });
+        assert_eq!(back.scrolls[2].effect, crate::scroll::ScrollEffect::Teleport);
+        // Игра без свитков.
+        let back2 = unpack(&pack(&demo_def())).expect("unpack");
+        assert!(back2.scrolls.is_empty());
     }
 
     /// Пишет строку в буфер для ручной сборки старого пака (u16-длина + utf8).

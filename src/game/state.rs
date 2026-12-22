@@ -12,6 +12,7 @@ use crate::equipment::{EquipRecipe, EquipSlot, Equipment};
 use crate::fov;
 use crate::inventory::{Inventory, DEFAULT_SLOTS};
 use crate::map::GameMap;
+use crate::scroll::ScrollDef;
 use crate::script;
 use crate::sound::Sfx;
 use crate::term::Input;
@@ -46,12 +47,14 @@ fn item_group(def: &GameDef, name: &str) -> u8 {
         .any(|e| e.is_item && e.name == name && e.heal > 0)
     {
         0
-    } else if def.keys.iter().any(|k| k.name == name) {
+    } else if def.scrolls.iter().any(|s| s.name == name) {
         1
-    } else if def.equip.iter().any(|r| r.name == name) {
+    } else if def.keys.iter().any(|k| k.name == name) {
         2
-    } else {
+    } else if def.equip.iter().any(|r| r.name == name) {
         3
+    } else {
+        4
     }
 }
 
@@ -135,6 +138,11 @@ pub struct GameDef {
     ///
     /// Пустой список — в игре нет дверей.
     pub doors: Vec<DoorDef>,
+    /// Описания свитков-заклинаний (сущности с флагом `scroll <эффект>` в `.rgl`).
+    ///
+    /// Свиток привязан к имени предмета: подойдёт любой предмет с этим именем
+    /// из инвентаря. Пустой список — в игре нет свитков.
+    pub scrolls: Vec<ScrollDef>,
 }
 
 /// Изменяемое состояние игры.
@@ -395,7 +403,7 @@ impl Game {
 
     /// Сортирует рюкзак: сначала по типу предмета, затем по алфавиту.
     ///
-    /// Порядок групп: лечебные предметы → ключи → экипируемые → прочее.
+    /// Порядок групп: лечебные предметы → свитки → ключи → экипируемые → прочее.
     /// Вызывается автоматически после подбора предмета ([`pickup_at`](Self::pickup_at)),
     /// поэтому рюкзак всегда лежит в аккуратном порядке.
     pub fn sort_inventory(&mut self) {
@@ -443,6 +451,224 @@ impl Game {
             script::EventArgs::Drink { item: name.to_string(), heal },
         );
         true
+    }
+
+    /// Эффект свитка-заклинания с именем `name` (None — предмет не свиток).
+    ///
+    /// Свиток привязан к имени предмета (см. [`GameDef::scrolls`]): подойдёт
+    /// любой предмет с этим именем из инвентаря.
+    pub fn scroll_effect(&self, name: &str) -> Option<crate::scroll::ScrollEffect> {
+        self.def
+            .scrolls
+            .iter()
+            .find(|s| s.name == name)
+            .map(|s| s.effect)
+    }
+
+    /// Свитковые стеки в инвентаре: `(имя, описание эффекта, количество)`.
+    ///
+    /// По этому списку строится раздел свитков в интерфейсе использования.
+    pub fn scroll_stacks(&self) -> Vec<(String, String, u32)> {
+        self.inventory
+            .items()
+            .iter()
+            .filter_map(|item| {
+                self.scroll_effect(&item.name)
+                    .map(|eff| (item.name.clone(), eff.description(), item.count))
+            })
+            .collect()
+    }
+
+    /// Использует свиток-заклинание `name` из инвентаря.
+    ///
+    /// Свиток расходуется (одна штука из стека) и срабатывает его эффект
+    /// (см. [`ScrollEffect`](crate::scroll::ScrollEffect)):
+    ///
+    ///   * `heal N` — восстанавливает `N` HP (на полном здоровье не тратится);
+    ///   * `fireball N` — поджигает всех врагов в радиусе `N` клеток от героя
+    ///     (урон `N + 1`, магия игнорирует защиту);
+    ///   * `teleport` — переносит героя в случайную свободную проходимую клетку.
+    ///
+    /// Возвращает `true`, если свиток сработал (предмет есть и эффект применён).
+    pub fn use_scroll(&mut self, name: &str) -> bool {
+        let Some(effect) = self.scroll_effect(name) else {
+            self.log_msg(format!("«{}» — не свиток.", name));
+            return false;
+        };
+        if !self.inventory.has(name) {
+            self.log_msg(format!("«{}» нет в инвентаре.", name));
+            return false;
+        }
+        // Лечащий свиток на полном здоровье не тратим — жалко (как зелье).
+        if let crate::scroll::ScrollEffect::Heal { power } = effect {
+            if self.player().hp >= self.player().max_hp {
+                self.log_msg("Здоровье уже полное — свиток не нужен.".into());
+                return false;
+            }
+            self.inventory.remove(name, 1);
+            let (healed, hp, max_hp) = {
+                let p = self.player_mut();
+                let before = p.hp;
+                p.hp = (p.hp + power).min(p.max_hp);
+                (p.hp - before, p.hp, p.max_hp)
+            };
+            self.log_msg(format!(
+                "Свиток «{}»: {} (+{} HP, {}/{}).",
+                name,
+                effect.description(),
+                healed,
+                hp,
+                max_hp
+            ));
+            self.sfx.push(Sfx::Spell);
+            self.fire_script(
+                "on_use_scroll",
+                script::EventArgs::UseScroll {
+                    item: name.to_string(),
+                    effect: effect.description(),
+                },
+            );
+            return true;
+        }
+        // Остальные эффекты тратят свиток всегда.
+        self.inventory.remove(name, 1);
+        self.log_msg(format!(
+            "Свиток «{}»: {}.",
+            name,
+            effect.description()
+        ));
+        self.sfx.push(Sfx::Spell);
+        match effect {
+            crate::scroll::ScrollEffect::Fireball { power } => {
+                self.fireball(name, power);
+            }
+            crate::scroll::ScrollEffect::Teleport => {
+                self.teleport_hero();
+            }
+            crate::scroll::ScrollEffect::Heal { .. } => {}
+        }
+        self.fire_script(
+            "on_use_scroll",
+            script::EventArgs::UseScroll {
+                item: name.to_string(),
+                effect: effect.description(),
+            },
+        );
+        // Огненный шар мог добить последних врагов — проверяем конец игры.
+        self.check_end();
+        true
+    }
+
+    /// Огненный шар: поджигает всех враждебных существ в радиусе `power`
+    /// клеток от героя (евклидово, диагонали входят).
+    ///
+    /// Урон магии равен `power + 1` и игнорирует защиту цели (минимум 1).
+    /// Для каждого задетого врага emits события `on_attack` и (при гибели)
+    /// `on_kill` — скрипт видит полную картину боя.
+    fn fireball(&mut self, scroll_name: &str, power: i32) {
+        let (px, py) = {
+            let p = self.player();
+            (p.x, p.y)
+        };
+        let radius_sq = power * power;
+        // Собираем индексы целей заранее: borrows не конфликтуют с мутацией.
+        let targets: Vec<usize> = self
+            .def
+            .entities
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.alive() && !e.is_player && !e.is_item && e.ai == Ai::Hostile)
+            .filter(|(_, e)| {
+                let dx = e.x - px;
+                let dy = e.y - py;
+                dx * dx + dy * dy <= radius_sq
+            })
+            .map(|(i, _)| i)
+            .collect();
+        let damage = power + 1;
+        let hit_any = !targets.is_empty();
+        for i in targets {
+            let tname = self.def.entities[i].name.clone();
+            self.def.entities[i].hp -= damage;
+            self.sfx.push(Sfx::Attack);
+            self.log_msg(format!(
+                "Огненная волна сжигает {} на {} (у {} {} HP)",
+                tname,
+                damage,
+                tname,
+                self.def.entities[i].hp.max(0)
+            ));
+            self.fire_script(
+                "on_attack",
+                script::EventArgs::Attack {
+                    attacker: scroll_name.to_string(),
+                    target: tname.clone(),
+                    damage,
+                },
+            );
+            if !self.def.entities[i].alive() {
+                self.log_msg(format!("{} повержен!", tname));
+                self.sfx.push(Sfx::Kill);
+                let (kx, ky) = (self.def.entities[i].x, self.def.entities[i].y);
+                self.fire_script(
+                    "on_kill",
+                    script::EventArgs::Kill { victim: tname, x: kx, y: ky },
+                );
+            }
+        }
+        if !hit_any {
+            self.log_msg("Взрыв огненного шара никого не задел.".into());
+        }
+    }
+
+    /// Телепорт: переносит героя в случайную свободную проходимую клетку.
+    ///
+    /// Клетка выбирается детерминированно (псевдослучайно по номеру хода и
+    /// текущей позиции), чтобы поведение игры оставалось воспроизводимым.
+    fn teleport_hero(&mut self) {
+        let (px, py) = {
+            let p = self.player();
+            (p.x, p.y)
+        };
+        // Все проходимые свободные клетки (без существ и предметов).
+        let mut spots: Vec<(i32, i32)> = Vec::new();
+        for y in 0..self.def.height as i32 {
+            for x in 0..self.def.width as i32 {
+                if (x, y) == (px, py) {
+                    continue;
+                }
+                if !self.def.map.walkable(&self.def.tiles, x, y) {
+                    continue;
+                }
+                if self.creature_at(x, y).is_some() || self.item_at(x, y).is_some() {
+                    continue;
+                }
+                spots.push((x, y));
+            }
+        }
+        if spots.is_empty() {
+            self.log_msg("Свиток телепортируется, но вокруг нет свободных клеток.".into());
+            return;
+        }
+        // Простой детерминированный хеш от состояния (xorshift-шаг).
+        let mut seed = (self.turn as u64)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ ((px as u64) << 32)
+            ^ (py as u64)
+            ^ 0xA5A5_A5A5_5A5A_5A5A;
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let idx = (seed % spots.len() as u64) as usize;
+        let (nx, ny) = spots[idx];
+        {
+            let p = self.player_mut();
+            p.x = nx;
+            p.y = ny;
+        }
+        self.log_msg(format!("Вас перенесло в ({}; {}).", nx, ny));
+        // Телепорт меняет обзор: пересчитываем видимость от новой позиции.
+        self.update_visibility(nx, ny);
     }
 
     /// Выбрасывает `count` предметов `name` из инвентаря на клетку рядом с героем.
