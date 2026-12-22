@@ -62,11 +62,15 @@ USAGE:
     rlc pack  <game.rgl> -o OUT.rlpack Assemble the binary asset pack only
     rlc run   <game.rgl>               Parse, pack and play in-terminal
     rlc check <game.rgl>               Validate a .rgl file
-    rlc new   <name> [DIR]             Scaffold a new project (rgl + lua)
+    rlc new   <name> [DIR] [--template T]  Scaffold a new project (rgl + lua)
     rlc help                           Show this help
 
 OPTIONS:
     -o, --output <PATH>   Output path (binary for `build`, .rlpack for `pack`)
+    -t, --template <T>    Project template for `new`:
+                          basic — room with gold and goblin (victory collect)
+                          arena — arena with enemy waves (victory kill)
+                          dark  — dark cave: key, locked door, inferno theme
 "#,
         ver = env!("CARGO_PKG_VERSION")
     );
@@ -116,13 +120,31 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
 }
 
 /// Подкоманда `new`: создаёт скелет нового проекта.
+///
+/// Формат: `rlc new <name> [DIR] [--template basic|arena|dark]`.
+/// Флаги могут стоять в любом порядке; по умолчанию шаблон — `basic`.
 fn cmd_new(args: &[String]) -> Result<(), String> {
-    let name = args
+    let mut positional: Vec<String> = Vec::new();
+    let mut template = scaffold::Template::Basic;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--template" || a == "-t" {
+            let value = it
+                .next()
+                .ok_or("usage: rlc new <name> [DIR] [--template basic|arena|dark]")?;
+            template = scaffold::parse_template(value)?;
+        } else if let Some(value) = a.strip_prefix("--template=") {
+            template = scaffold::parse_template(value)?;
+        } else {
+            positional.push(a.clone());
+        }
+    }
+    let name = positional
         .first()
-        .ok_or("usage: rlc new <name> [DIR]")?;
+        .ok_or("usage: rlc new <name> [DIR] [--template basic|arena|dark]")?;
     // Папка проекта: по умолчанию — имя игры в текущем каталоге.
-    let dir = args.get(1).cloned().unwrap_or_else(|| name.clone());
-    scaffold::create(name, &dir)
+    let dir = positional.get(1).cloned().unwrap_or_else(|| name.clone());
+    scaffold::create_with_template(name, &dir, template)
 }
 
 /// Подкоманда `pack`: собирает только бинарный архив ресурсов `.rlpack`.
@@ -229,4 +251,43 @@ fn default_pack_path(input: &str) -> String {
     let mut p = PathBuf::from(input);
     p.set_extension("rlpack");
     p.to_string_lossy().into_owned()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn cmd_new_parses_template_flag() {
+        // --template в любом месте аргументов и в форме --template=<T>.
+        let dir = std::env::temp_dir().join("rlc_cmd_new_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let dir_str = dir.to_str().unwrap().to_string();
+
+        // Флаг после имени: имя и папка — позиционные.
+        cmd_new(&args(&["game", &dir_str, "--template", "arena"])).expect("new arena");
+        let rgl = std::fs::read_to_string(dir.join("game.rgl")).expect("rgl");
+        assert!(rgl.contains("victory kill"), "arena rgl missing");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // --template=<T> в начале.
+        cmd_new(&args(&["--template=dark", "game2", &dir_str])).expect("new dark");
+        let rgl = std::fs::read_to_string(dir.join("game2.rgl")).expect("rgl");
+        assert!(rgl.contains("theme inferno"), "dark rgl missing");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Неизвестный шаблон — ошибка со списком доступных.
+        let err = cmd_new(&args(&["x", &dir_str, "--template", "nope"])).expect_err("bad template");
+        assert!(err.contains("unknown template"), "{}", err);
+    }
+
+    #[test]
+    fn cmd_new_requires_name() {
+        // Без имени — понятная ошибка использования.
+        let err = cmd_new(&args(&[])).expect_err("no name");
+        assert!(err.contains("usage: rlc new"), "{}", err);
+    }
 }

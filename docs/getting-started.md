@@ -40,7 +40,7 @@ cargo build --release
 
 | Команда | Что делает |
 |---|---|
-| `rlc new <name> [DIR]` | скелет проекта: `.rgl`, `.lua` и `README.md` (занятую папку не затирает) |
+| `rlc new <name> [DIR] [--template T]` | скелет проекта: `.rgl`, `.lua` и `README.md` (занятую папку не затирает); шаблоны: `basic`, `arena`, `dark` |
 | `rlc check <game.rgl>` | проверяет синтаксис и печатает сводку |
 | `rlc run <game.rgl>` | разбирает, упаковывает и сразу запускает игру |
 | `rlc pack <game.rgl> -o OUT.rlpack` | только бинарный архив ресурсов |
@@ -65,10 +65,18 @@ cargo build --release
 ```
 
 **Свой проект:** `rlc new` раскладывает рабочий скелет — `.rgl` с комнатой
-и сущностями, Lua-скрипт с примерами обработчиков и `README.md`:
+и сущностями, Lua-скрипт с примерами обработчиков и `README.md`. Флаг
+`--template` (или `-t`) выбирает один из трёх шаблонов:
+
+| Шаблон | Что внутри |
+|---|---|
+| `basic` (по умолчанию) | комната с золотом и гоблином, победа — собрать золото |
+| `arena` | арена с волнами гоблинов, победа — перебить всех (`victory kill`) |
+| `dark` | тёмная пещера: ключ, запертая дверь, тема `inferno` |
 
 ```bash
 ./target/release/rlc new mygame mygame/
+./target/release/rlc new arena arena --template arena
 ./target/release/rlc run mygame/mygame.rgl
 ```
 
