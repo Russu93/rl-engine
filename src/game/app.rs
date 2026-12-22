@@ -317,7 +317,8 @@ fn help_dialog() -> Dialog {
         .line("↑↓ в этом окне — прокрутка текста")
         .line("Скрипт: on_start, on_turn, on_move, on_key,")
         .line("  on_pickup, on_attack, on_kill, on_hurt,")
-        .line("  on_enter_tile, on_wait, on_despawn, on_end")
+        .line("  on_enter_tile, on_wait, on_despawn, on_end,")
+        .line("  on_open_door, on_equip, on_drink, on_drop")
         .button("Назад")
 }
 

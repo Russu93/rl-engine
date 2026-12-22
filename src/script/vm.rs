@@ -415,6 +415,18 @@ impl Script {
             EventArgs::Hurt { damage, attacker } => {
                 handler.call::<()>((world, *damage, attacker.as_str()))
             }
+            EventArgs::OpenDoor { lock, x, y } => {
+                handler.call::<()>((world, lock.as_str(), *x, *y))
+            }
+            EventArgs::Equip { item, slot } => {
+                handler.call::<()>((world, item.as_str(), slot.as_str()))
+            }
+            EventArgs::Drink { item, heal } => {
+                handler.call::<()>((world, item.as_str(), *heal))
+            }
+            EventArgs::Drop { item, count, x, y } => {
+                handler.call::<()>((world, item.as_str(), *count, *x, *y))
+            }
             EventArgs::End { won } => handler.call::<()>((world, *won)),
         };
         result.map_err(|e| format!("{}: {}", event, e))

@@ -494,6 +494,79 @@ use std::collections::HashSet;
     }
 
     #[test]
+    fn open_door_fires_on_open_door_event() {
+        // Событие on_open_door: скрипт видит замок и координаты двери.
+        let mut def = door_corridor_def();
+        def.script = Some(
+            "function on_open_door(world, lock, x, y) world.say('открыт ' .. lock .. ' на ' .. x .. ',' .. y) end"
+                .into(),
+        );
+        let mut g = Game::new(def);
+        g.step(Input::Right); // (2,1): подбираем ключ
+        g.step(Input::Right); // упор в дверь (3,1) -> открываем
+        assert!(
+            g.log.iter().any(|l| l.contains("открыт red на 3,1")),
+            "no on_open_door log: {:?}",
+            g.log
+        );
+    }
+
+    #[test]
+    fn equip_fires_on_equip_event() {
+        // Событие on_equip: скрипт видит имя предмета и слот.
+        let mut def = equip_corridor_def(&["Sword", "gold"], vec![weapon_recipe("Sword", 2)]);
+        def.script = Some(
+            "function on_equip(world, item, slot) world.say('надето ' .. item .. ' в ' .. slot) end"
+                .into(),
+        );
+        let mut g = Game::new(def);
+        g.step(Input::Right); // подбираем Sword
+        assert!(g.equip_item("Sword"));
+        assert!(
+            g.log.iter().any(|l| l.contains("надето Sword в weapon")),
+            "no on_equip log: {:?}",
+            g.log
+        );
+    }
+
+    #[test]
+    fn drink_fires_on_drink_event() {
+        // Событие on_drink: скрипт видит имя предмета и восстановление HP.
+        let mut def = heal_corridor_def(&[("Potion", 5), ("Potion", 5)]);
+        def.entities[0].hp = 4;
+        def.script = Some(
+            "function on_drink(world, item, heal) world.say('выпито ' .. item .. ' на ' .. heal) end"
+                .into(),
+        );
+        let mut g = Game::new(def);
+        g.step(Input::Right); // подбираем Potion
+        assert!(g.drink_potion("Potion"));
+        assert!(
+            g.log.iter().any(|l| l.contains("выпито Potion на 5")),
+            "no on_drink log: {:?}",
+            g.log
+        );
+    }
+
+    #[test]
+    fn drop_fires_on_drop_event() {
+        // Событие on_drop: скрипт видит имя, количество и клетку выброса.
+        let mut def = corridor_items_def(&["gold", "gem"]);
+        def.script = Some(
+            "function on_drop(world, item, count, x, y) world.say('брошено ' .. item .. ' x' .. count) end"
+                .into(),
+        );
+        let mut g = Game::new(def);
+        g.step(Input::Right); // подбираем gold
+        assert!(g.drop_item("gold", 1));
+        assert!(
+            g.log.iter().any(|l| l.contains("брошено gold x1")),
+            "no on_drop log: {:?}",
+            g.log
+        );
+    }
+
+    #[test]
     fn bump_attack_kills_goblin() {
         let mut g = Game::new(demo_def());
         // Идём к гоблину в (3,2): из (1,1) вправо, вправо, вниз.

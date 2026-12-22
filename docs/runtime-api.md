@@ -257,7 +257,8 @@ pub struct KeyDef  { pub name: String, pub lock: String }
 
 1. Действие игрока (движение / bump-to-attack / подбор / пропуск) —
    события `on_move`, `on_enter_tile`, `on_pickup`, `on_attack`, `on_kill`,
-   `on_hurt`, `on_wait`.
+   `on_hurt`, `on_wait`, `on_open_door`. Действия без хода (надеть, выпить,
+   выбросить) порождают `on_equip`, `on_drink`, `on_drop`.
 2. Если игра не закончилась — ход всех `Hostile`-сущностей.
 3. Пересчёт обзора от новой позиции игрока.
 4. Проверка победы/поражения — событие `on_end`.

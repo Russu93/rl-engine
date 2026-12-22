@@ -44,7 +44,7 @@
 | Зелья | лечебные предметы (`heal N`): экран по `P`, глоток лечит HP и расходует стек |
 | Ключи и двери | запертые двери (`door <замок> <тайл> <открытый-тайл>`) и предметы-ключи (`key <замок>`); упор в дверь тратит ход |
 | Звук | процедурные 8-бит эффекты и шаги по поверхностям (`stone`/`soft`/`wet`), раздельная громкость |
-| Скрипты | Lua 5.4 во встроенной VM с песочницей: 12 событий, таблица `world`, доступ к рюкзаку, экипировке и зельям |
+| Скрипты | Lua 5.4 во встроенной VM с песочницей: 16 событий, таблица `world`, доступ к рюкзаку, экипировке и зельям |
 | Тесты | `cargo test` — парсер, pack, логика, инвентарь, экипировка, зелья, двери, скрипты, рендер, адаптивность, симуляция |
 | Лицензия | PolyForm Noncommercial 1.0.0 |
 
@@ -130,10 +130,11 @@ cargo build --release                                   # собрать дви�
 * **Адаптивный экран** — HUD прижат к низу, полосы тянутся под ширину окна,
   камера следует за героем, меню и справка подстраиваются; изменение размера
   терминала не тратит ход. Подробнее — [Чердаки башни](docs/architecture.md).
-* **Lua-скрипты** — 12 событий (`on_start`, `on_pickup`, `on_key`,
-  `on_enter_tile`, …), `world`-API (`say`, `spawn`, `set_hp`, `equip`,
-  `drink`, `open_door`, …), доступ к рюкзаку, экипировке и зельям, песочница
-  и лимиты VM. Гид — [Книга заклинаний](docs/scripting.md).
+* **Lua-скрипты** — 16 событий (`on_start`, `on_pickup`, `on_key`,
+  `on_enter_tile`, `on_equip`, `on_drink`, `on_drop`, `on_open_door`, …),
+  `world`-API (`say`, `spawn`, `set_hp`, `equip`, `drink`, `open_door`, …),
+  доступ к рюкзаку, экипировке и зельям, песочница и лимиты VM.
+  Гид — [Книга заклинаний](docs/scripting.md).
 * **Интерфейс и звук** — виджеты `ui` с темами, процедурные 8-бит эффекты
   с раздельной громкостью. Справочники — [Мастерская](docs/ui-toolkit.md)
   и [Гримуар](docs/runtime-api.md).
@@ -152,7 +153,7 @@ cargo build --release                                   # собрать дви�
 | [`examples/equip_demo.rgl`](examples/equip_demo.rgl) | экипировка (`E`) и зелья (`P`) против скелетов |
 | [`examples/door_demo.rgl`](examples/door_demo.rgl) | ключи и двери: цепочка из двух замков до склепа |
 | [`examples/inventory_script_demo.rgl`](examples/inventory_script_demo.rgl) | Lua управляет рюкзаком: экипировка, зелья, `open_door` |
-| [`examples/ashen_crypt.rgl`](examples/ashen_crypt.rgl) | тема `inferno`, три поверхности, все 12 событий Lua |
+| [`examples/ashen_crypt.rgl`](examples/ashen_crypt.rgl) | тема `inferno`, три поверхности, все 16 событий Lua |
 | [`examples/hollow_depths.rgl`](examples/hollow_depths.rgl) | большая игра 96×44: 5 зон, 27 предметов, 22 врага, босс и огненный шар на Lua |
 | [`examples/bone_king.rgl`](examples/bone_king.rgl) | итоговая игра [гайда первого проекта](docs/first-project-guide.md) |
 

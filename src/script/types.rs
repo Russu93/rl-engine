@@ -90,6 +90,14 @@ pub enum EventArgs {
     Despawn { id: u32, name: String },
     /// Игрок получил `damage` от `attacker`.
     Hurt { damage: i32, attacker: String },
+    /// Игрок открыл дверь с замком `lock` в клетке `(x, y)`.
+    OpenDoor { lock: String, x: i32, y: i32 },
+    /// Игрок надел предмет `item` в слот `slot` (`weapon`/`armor`/`trinket`).
+    Equip { item: String, slot: String },
+    /// Игрок выпил лечебный предмет `item`, восстановив `heal` HP.
+    Drink { item: String, heal: i32 },
+    /// Игрок выбросил `count` предметов `item` на клетку `(x, y)`.
+    Drop { item: String, count: u32, x: i32, y: i32 },
     /// Игра закончилась (`won` — победа ли это).
     End { won: bool },
 }

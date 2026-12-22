@@ -312,6 +312,14 @@ impl Game {
             recipe.name,
             recipe.slot.title()
         ));
+        // Событие надевания: скрипт видит предмет и слот.
+        self.fire_script(
+            "on_equip",
+            script::EventArgs::Equip {
+                item: recipe.name,
+                slot: recipe.slot.as_str().to_string(),
+            },
+        );
         true
     }
 
@@ -429,6 +437,11 @@ impl Game {
             name, healed, hp, max_hp
         ));
         self.sfx.push(Sfx::Spell);
+        // Событие глотка: скрипт видит предмет и сколько HP восстановлено.
+        self.fire_script(
+            "on_drink",
+            script::EventArgs::Drink { item: name.to_string(), heal },
+        );
         true
     }
 
@@ -511,6 +524,16 @@ impl Game {
             "Выброшено: «{}» ×{} — лежит на ({}, {}).",
             name, took, x, y
         ));
+        // Событие выброса: скрипт видит предмет, количество и клетку.
+        self.fire_script(
+            "on_drop",
+            script::EventArgs::Drop {
+                item: name.to_string(),
+                count: took,
+                x,
+                y,
+            },
+        );
         true
     }
 
@@ -577,6 +600,11 @@ impl Game {
         self.def.map.set(x, y, door.open_tile);
         self.log_msg(format!("Дверь открыта ключом «{}».", key));
         self.sfx.push(Sfx::Door);
+        // Событие открытия двери: скрипт может отреагировать (засада и т.п.).
+        self.fire_script(
+            "on_open_door",
+            script::EventArgs::OpenDoor { lock: door.lock, x, y },
+        );
         true
     }
 

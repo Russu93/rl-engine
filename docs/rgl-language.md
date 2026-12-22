@@ -337,7 +337,7 @@ entity gold  Gold  17 2 item
 | [`examples/door_demo.rgl`](../examples/door_demo.rgl) | ключи и двери: цепочка из двух замков |
 | [`examples/inventory_script_demo.rgl`](../examples/inventory_script_demo.rgl) | Lua управляет рюкзаком и дверями |
 | [`examples/script_demo.rgl`](../examples/script_demo.rgl) | Lua: подземелье мстит за золото |
-| [`examples/ashen_crypt.rgl`](../examples/ashen_crypt.rgl) | `theme inferno`, поверхности, все 12 событий Lua |
+| [`examples/ashen_crypt.rgl`](../examples/ashen_crypt.rgl) | `theme inferno`, поверхности, все 16 событий Lua |
 | [`examples/hollow_depths.rgl`](../examples/hollow_depths.rgl) | большая игра: 5 зон, 27 предметов, 22 врага, босс |
 | [`examples/bone_king.rgl`](../examples/bone_king.rgl) | итог [гайда первого проекта](first-project-guide.md) |
 
