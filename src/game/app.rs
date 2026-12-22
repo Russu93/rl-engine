@@ -51,6 +51,19 @@ pub(super) enum DropAction {
     Close,
 }
 
+/// Действие экрана инвентаря: привязано к пункту меню по индексу.
+///
+/// Выброс стека — не действие меню, а клавиша `X` на выбранном предмете
+/// (см. обработку [`Screen::Inventory`](Screen)).
+#[derive(Clone, Debug)]
+pub(super) enum InvAction {
+    /// Выполнить с предметом основное действие по его типу: надеть (экипируемый),
+    /// выпить (лечебный) или осмотреть (прочий предмет).
+    Use(String),
+    /// Закрыть экран и вернуться к партии.
+    Close,
+}
+
 /// Текущий экран приложения, запущенного через [`run`].
 pub(super) enum Screen {
     /// Главное меню: новая игра / управление / выход.
@@ -78,6 +91,12 @@ pub(super) enum Screen {
     Drop {
         menu: Menu,
         actions: Vec<DropAction>,
+    },
+    /// Экран инвентаря поверх партии (открывается по `I`): список всех стеков
+    /// с описанием и действиями — надеть, выпить, осмотреть, выбросить.
+    Inventory {
+        menu: Menu,
+        actions: Vec<InvAction>,
     },
     /// Экран характеристик героя (открывается по `C`).
     Stats(Dialog),
@@ -244,6 +263,87 @@ fn potion_screen(game: &Game) -> (Menu, Vec<PotionAction>) {
     (menu, actions)
 }
 
+/// Короткое описание предмета для экрана инвентаря.
+///
+/// Порядок проверки повторяет приоритет [`InvAction::Use`]: лечебный предмет —
+/// «лечебное, +N HP», экипируемый — «<слот>, атк/защ/HP», ключ — «ключ: замок»,
+/// прочий — «предмет».
+fn item_summary(game: &Game, name: &str) -> String {
+    if let Some(heal) = game.healable_stacks().into_iter().find(|(n, _, _)| n == name) {
+        return format!("лечебное, +{} HP", heal.1);
+    }
+    if let Some(recipe) = game.equip_recipe(name) {
+        let mut parts = Vec::new();
+        if recipe.atk_bonus != 0 {
+            parts.push(format!("атк +{}", recipe.atk_bonus));
+        }
+        if recipe.def_bonus != 0 {
+            parts.push(format!("защ +{}", recipe.def_bonus));
+        }
+        if recipe.hp_bonus != 0 {
+            parts.push(format!("HP +{}", recipe.hp_bonus));
+        }
+        let bonuses = if parts.is_empty() {
+            "без бонусов".to_string()
+        } else {
+            parts.join(", ")
+        };
+        return format!("{}, {}", recipe.slot.title(), bonuses);
+    }
+    if let Some(lock) = game.key_lock(name) {
+        return format!("ключ: замок '{}'", lock);
+    }
+    "предмет".to_string()
+}
+
+/// Выполняет с предметом основное действие по его типу (экран инвентаря).
+///
+/// Лечебный предмет пьётся, экипируемый — надевается, прочий — осматривается
+/// (краткое описание уходит в журнал партии). Ход не тратится.
+fn use_item(game: &mut Game, name: &str) {
+    if game.heal_amount(name) > 0 {
+        game.drink_potion(name);
+        return;
+    }
+    if game.equip_recipe(name).is_some() {
+        game.equip_item(name);
+        return;
+    }
+    // Прочий предмет (ключ, золото, прочее) — осмотреть.
+    let count = game.inventory().count_of(name);
+    game.say(format!(
+        "«{}» ×{} — {}. Осмотреть больше нечего.",
+        name,
+        count,
+        item_summary(game, name)
+    ));
+}
+
+/// Собирает экран инвентаря: меню всех стеков с описанием и действия.
+///
+/// Каждый пункт — один стек: «Potion ×2 — лечебное, +5 HP». В конце —
+/// «Закрыть». Индекс пункта в меню соответствует индексу в [`InvAction`].
+fn inventory_screen(game: &Game) -> (Menu, Vec<InvAction>) {
+    let mut actions: Vec<InvAction> = Vec::new();
+    let mut labels: Vec<String> = Vec::new();
+    for item in game.inventory().items() {
+        actions.push(InvAction::Use(item.name.clone()));
+        labels.push(format!(
+            "{} ×{} — {}",
+            item.name,
+            item.count,
+            item_summary(game, &item.name)
+        ));
+    }
+    actions.push(InvAction::Close);
+    labels.push("Закрыть".into());
+
+    let menu = Menu::new("Инвентарь")
+        .items(labels)
+        .hint("↑↓ — выбор   Enter — использовать   X — выбросить   Esc — назад");
+    (menu, actions)
+}
+
 /// Собирает экран выброса: меню всех стеков инвентаря.
 ///
 /// Каждый пункт — один стек: «Выбросить: Potion ×2». В конце — «Закрыть».
@@ -325,6 +425,7 @@ fn help_dialog() -> Dialog {
         .line("P — зелья (выпить лечебный предмет)")
         .line("D — выбросить предмет из инвентаря")
         .line("C — характеристики героя и экипировки")
+        .line("I — инвентарь: осмотреть, надеть, выпить, выбросить")
         .line("Enter или пробел — подтвердить выбор")
         .line("1..9 — быстрый выбор пункта меню")
         .line("M — включить/выключить звук")
@@ -510,6 +611,13 @@ pub(super) fn advance_with_size(
             } else if matches!(input, Input::Char('c' | 'C' | 'с' | 'С')) {
                 // C — экран характеристик: HP, атака, защита и экипировка.
                 *screen = Screen::Stats(stats_dialog(game));
+            } else if matches!(input, Input::Char('i' | 'I' | 'ш' | 'Ш')) {
+                // I — экран инвентаря: список всех стеков с действиями.
+                // Открывается, только если инвентарь не пуст.
+                if !game.inventory().is_empty() {
+                    let (menu, actions) = inventory_screen(game);
+                    *screen = Screen::Inventory { menu, actions };
+                }
             } else if matches!(input, Input::Back | Input::Quit) {
                 // Esc/q во время партии открывают паузу, а не выходят сразу.
                 *screen = Screen::Paused(pause_menu());
@@ -653,6 +761,65 @@ pub(super) fn advance_with_size(
                             } else {
                                 let (m, a) = drop_screen(game);
                                 *screen = Screen::Drop { menu: m, actions: a };
+                            }
+                        }
+                        // «Закрыть» или unexpected — вернуться к партии.
+                        _ => *screen = Screen::Playing,
+                    }
+                }
+                MenuResult::Cancelled => *screen = Screen::Playing,
+                MenuResult::None => {}
+            }
+        }
+
+        // --- Инвентарь ---
+        Screen::Inventory { menu, actions } => {
+            // X на любом пункте стека — выбросить этот стек, не выходя
+            // из экрана: инвентарь пересобирается со списком остатков.
+            if matches!(input, Input::Char('x' | 'X' | 'ч' | 'Ч')) {
+                let name = actions
+                    .get(menu.selected)
+                    .and_then(|a| match a {
+                        InvAction::Use(n) => Some(n.clone()),
+                        InvAction::Close => None,
+                    });
+                if let Some(name) = name {
+                    let count = game.inventory().count_of(&name);
+                    game.drop_item(&name, count);
+                    for sfx in game.drain_sfx() {
+                        sound::play(sfx);
+                    }
+                    if game.inventory().is_empty() {
+                        // Рюкзак опустел — возвращаемся к партии.
+                        *screen = Screen::Playing;
+                        return Flow::Continue;
+                    }
+                    let selected = menu.selected;
+                    let (m, a) = inventory_screen(game);
+                    *menu = m;
+                    *actions = a;
+                    // Выбор держится на том же стеке, если он ещё есть.
+                    menu.selected = selected.min(menu.items.len().saturating_sub(1));
+                    return Flow::Continue;
+                }
+            }
+            let before = menu.selected;
+            let result = menu.handle_input(input);
+            menu_feedback(before, menu.selected, &result);
+            match result {
+                MenuResult::Selected(i) => {
+                    let action = actions.get(i).cloned();
+                    match action {
+                        Some(InvAction::Use(name)) => {
+                            use_item(game, &name);
+                            if game.inventory().is_empty() {
+                                *screen = Screen::Playing;
+                            } else {
+                                let selected = menu.selected;
+                                let (m, a) = inventory_screen(game);
+                                *menu = m;
+                                *actions = a;
+                                menu.selected = selected.min(menu.items.len().saturating_sub(1));
                             }
                         }
                         // «Закрыть» или unexpected — вернуться к партии.
@@ -855,6 +1022,7 @@ pub(super) fn build_app_screen_with(
         Screen::Equipment { menu, .. } => build_game_with_menu(game, menu, term),
         Screen::Potions { menu, .. } => build_game_with_menu(game, menu, term),
         Screen::Drop { menu, .. } => build_game_with_menu(game, menu, term),
+        Screen::Inventory { menu, .. } => build_game_with_menu(game, menu, term),
         Screen::Stats(dialog) => build_game_with_dialog(game, dialog, term),
         Screen::GameOver(dialog) => build_game_with_dialog(game, dialog, term),
     }

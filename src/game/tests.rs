@@ -824,6 +824,115 @@ use std::collections::HashSet;
         assert!(matches!(screen, Screen::Playing));
     }
 
+    /// Коридор с двумя предметами и врагом в конце: подбор не завершает партию
+    /// (победа — зачистка врагов), поэтому экраны инвентаря можно проверять
+    /// на непустом рюкзаке с несколькими стеками.
+    fn inv_corridor_def(specs: &[(&str, i32)], equip: Vec<EquipRecipe>) -> GameDef {
+        let mut def = heal_corridor_def(specs);
+        def.equip = equip;
+        def
+    }
+
+    #[test]
+    fn inventory_screen_lists_stacks_with_descriptions() {
+        // I открывает экран инвентаря: все стеки с описаниями по типу.
+        let def = inv_corridor_def(
+            &[("Potion", 5), ("Sword", 0)],
+            vec![weapon_recipe("Sword", 2)],
+        );
+        let original = def.clone();
+        let mut game = Game::new(def);
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Right); // подбираем Potion
+        advance(&mut game, &original, &mut screen, Input::Right); // подбираем Sword
+
+        // I открывает экран и не тратит ход.
+        let turn = game.turn;
+        advance(&mut game, &original, &mut screen, Input::Char('i'));
+        assert!(matches!(screen, Screen::Inventory { .. }));
+        assert_eq!(game.turn, turn, "открытие инвентаря не тратит ход");
+        let text = buf_text(&build_app_screen_with(&game, &screen, Some((80, 30))));
+        assert!(text.contains("Инвентарь"), "нет заголовка:\n{}", text);
+        // Стек с описанием по типу: лечебный предмет и оружие с бонусом.
+        assert!(text.contains("Potion ×1 — лечебное, +5 HP"), "нет зелья:\n{}", text);
+        assert!(text.contains("Sword ×1 — Оружие, атк +2"), "нет оружия:\n{}", text);
+        assert!(text.contains("Закрыть"), "нет пункта закрытия:\n{}", text);
+    }
+
+    #[test]
+    fn inventory_screen_heals_and_equips_by_type() {
+        // Enter выполняет действие по типу предмета: лечебное пьётся,
+        // экипируемое надевается; экран остаётся открытым и пересобирается.
+        let mut def = inv_corridor_def(&[("Potion", 5)], vec![]);
+        def.entities[0].hp = 4;
+        let original = def.clone();
+        let mut game = Game::new(def);
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Right); // подбираем Potion
+        advance(&mut game, &original, &mut screen, Input::Char('i'));
+        assert!(matches!(screen, Screen::Inventory { .. }));
+
+        // Enter на лечебном предмете: пьётся, стек исчезает, экран закрывается.
+        advance(&mut game, &original, &mut screen, Input::Confirm);
+        assert_eq!(game.player().hp, 9, "зелье не выпито");
+        assert!(game.inventory().is_empty());
+        assert!(matches!(screen, Screen::Playing), "пустой инвентарь закрывает экран");
+
+        // Экипируемый предмет: Enter надевает, экран остаётся открытым.
+        let def = inv_corridor_def(&[("Potion", 5), ("Sword", 0)], vec![weapon_recipe("Sword", 2)]);
+        let original = def.clone();
+        let mut game = Game::new(def);
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Right); // Potion
+        advance(&mut game, &original, &mut screen, Input::Right); // Sword
+        advance(&mut game, &original, &mut screen, Input::Char('i'));
+        // Второй пункт меню — Sword (рюкзак отсортирован: лечебное primero).
+        advance(&mut game, &original, &mut screen, Input::Down);
+        advance(&mut game, &original, &mut screen, Input::Confirm); // надеваем Sword
+        assert_eq!(game.player().attack, 5, "меч не надет");
+        assert!(matches!(screen, Screen::Inventory { .. }), "экран должен остаться");
+        let text = buf_text(&build_app_screen_with(&game, &screen, Some((80, 30))));
+        assert!(text.contains("Potion ×1"), "стек зелья пропал:\n{}", text);
+        assert!(!text.contains("Sword ×1 — Оружие"), "меч остался в рюкзаке");
+        // Esc возвращает к партии.
+        advance(&mut game, &original, &mut screen, Input::Back);
+        assert!(matches!(screen, Screen::Playing));
+    }
+
+    #[test]
+    fn inventory_screen_drop_key_removes_stack() {
+        // X выбрасывает выбранный стек, не выходя из экрана инвентаря.
+        let def = inv_corridor_def(&[("Potion", 5), ("Sword", 0)], vec![]);
+        let original = def.clone();
+        let mut game = Game::new(def);
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Right); // Potion
+        advance(&mut game, &original, &mut screen, Input::Right); // Sword
+        advance(&mut game, &original, &mut screen, Input::Char('i'));
+        assert!(matches!(screen, Screen::Inventory { .. }));
+
+        // X на первом стеке: Potion уходит на карту, экран пересобирается.
+        let items_before = game.remaining_items();
+        advance(&mut game, &original, &mut screen, Input::Char('x'));
+        assert!(matches!(screen, Screen::Inventory { .. }), "экран должен остаться");
+        assert_eq!(game.inventory().count_of("Potion"), 0, "стек не выброшен");
+        assert_eq!(game.inventory().count_of("Sword"), 1, "лишний стек тронут");
+        assert_eq!(game.remaining_items(), items_before + 1, "зелье не вернулось на карту");
+        let text = buf_text(&build_app_screen_with(&game, &screen, Some((80, 30))));
+        assert!(text.contains("Sword ×1"), "нет оставшегося стека:\n{}", text);
+        assert!(!text.contains("Potion ×1"), "выброшенный стек остался в списке");
+    }
+
+    #[test]
+    fn inventory_screen_does_not_open_without_items() {
+        // С пустым инвентарём I ничего не открывает.
+        let original = demo_def();
+        let mut game = Game::new(original.clone());
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Char('i'));
+        assert!(matches!(screen, Screen::Playing));
+    }
+
     #[test]
     fn stats_screen_shows_hero_and_equipment() {
         // C открывает экран характеристик: итоговые значения, разбивка
