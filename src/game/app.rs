@@ -296,6 +296,22 @@ fn item_summary(game: &Game, name: &str) -> String {
     "предмет".to_string()
 }
 
+/// Быстрые слоты: клавиши `1..9` используют предмет из рюкзака по его позиции.
+///
+/// Номер слота — индекс стека в инвентаре (порядок задаёт авто-сортировка:
+/// лечебное → ключи → экипировка → прочее, внутри группы — алфавит). Действие
+/// то же, что `Enter` на экране инвентаря ([`use_item`]); пустой слот — только
+/// запись в журнал. Ход не тратится.
+fn use_quick_slot(game: &mut Game, slot: usize) {
+    // Имя стека копируется до мутации: дальше game нужен как &mut.
+    let Some(name) = game.inventory().items().get(slot.saturating_sub(1)).map(|i| i.name.clone()) else {
+        game.say(format!("Быстрый слот {} пуст.", slot));
+        return;
+    };
+    game.say(format!("Быстрый слот {}: {}.", slot, name));
+    use_item(game, &name);
+}
+
 /// Выполняет с предметом основное действие по его типу (экран инвентаря).
 ///
 /// Лечебный предмет пьётся, экипируемый — надевается, прочий — осматривается
@@ -426,6 +442,7 @@ fn help_dialog() -> Dialog {
         .line("D — выбросить предмет из инвентаря")
         .line("C — характеристики героя и экипировки")
         .line("I — инвентарь: осмотреть, надеть, выпить, выбросить")
+        .line("1..9 — быстрые слоты: использовать предмет сразу")
         .line("Enter или пробел — подтвердить выбор")
         .line("1..9 — быстрый выбор пункта меню")
         .line("M — включить/выключить звук")
@@ -617,6 +634,21 @@ pub(super) fn advance_with_size(
                 if !game.inventory().is_empty() {
                     let (menu, actions) = inventory_screen(game);
                     *screen = Screen::Inventory { menu, actions };
+                }
+            } else if let Input::Char(c) = input {
+                // 1..9 — быстрые слоты: использовать предмет из рюкзака,
+                // не открывая экран инвентаря. Номер слота — позиция стека
+                // в инвентаре (порядок уже аккуратный: авто-сортировка).
+                if let Some(n) = c.to_digit(10) {
+                    use_quick_slot(game, n as usize);
+                } else {
+                    game.step(input);
+                    for sfx in game.drain_sfx() {
+                        sound::play(sfx);
+                    }
+                    if game.over {
+                        *screen = Screen::GameOver(game_over_dialog(game));
+                    }
                 }
             } else if matches!(input, Input::Back | Input::Quit) {
                 // Esc/q во время партии открывают паузу, а не выходят сразу.

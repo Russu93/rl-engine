@@ -934,6 +934,61 @@ use std::collections::HashSet;
     }
 
     #[test]
+    fn quick_slots_use_items_without_opening_screens() {
+        // Цифры 1..9 — быстрые слоты: предмет используется сразу, экран не
+        // открывается, ход не тратится. Слот 1 — лечебный предмет (сортировка:
+        // лечебное → ключи → экипировка → прочее).
+        let mut def = inv_corridor_def(&[("Potion", 5)], vec![]);
+        def.entities[0].hp = 4;
+        let original = def.clone();
+        let mut game = Game::new(def);
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Right); // подбираем Potion
+        assert_eq!(game.inventory().count_of("Potion"), 1);
+
+        // «1» пьёт зелье из первого слота: экран не открывается, ход не тратится.
+        let turn = game.turn;
+        advance(&mut game, &original, &mut screen, Input::Char('1'));
+        assert_eq!(game.player().hp, 9, "зелье не выпито быстрым слотом");
+        assert!(game.inventory().is_empty());
+        assert!(matches!(screen, Screen::Playing), "быстрый слот не открывает экран");
+        assert_eq!(game.turn, turn, "быстрый слот не тратит ход");
+        assert!(
+            game.log.iter().any(|l| l.contains("Быстрый слот 1: Potion")),
+            "нет записи о быстром слоте: {:?}",
+            game.log
+        );
+    }
+
+    #[test]
+    fn quick_slot_equip_and_empty_slot() {
+        // Слот 2 — экипируемый предмет (после лечебного): «2» надевает его.
+        let def = inv_corridor_def(
+            &[("Potion", 5), ("Sword", 0)],
+            vec![weapon_recipe("Sword", 2)],
+        );
+        let original = def.clone();
+        let mut game = Game::new(def);
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Right); // Potion
+        advance(&mut game, &original, &mut screen, Input::Right); // Sword
+        advance(&mut game, &original, &mut screen, Input::Char('2'));
+        assert_eq!(game.player().attack, 5, "меч не надет быстрым слотом");
+
+        // Пустой слот: только запись в журнал, состояние не меняется.
+        let turn = game.turn;
+        let attack = game.player().attack;
+        advance(&mut game, &original, &mut screen, Input::Char('7'));
+        assert_eq!(game.player().attack, attack);
+        assert_eq!(game.turn, turn, "пустой слот не тратит ход");
+        assert!(
+            game.log.iter().any(|l| l.contains("Быстрый слот 7 пуст")),
+            "нет записи о пустом слоте: {:?}",
+            game.log
+        );
+    }
+
+    #[test]
     fn stats_screen_shows_hero_and_equipment() {
         // C открывает экран характеристик: итоговые значения, разбивка
         // «база + экипировка» и что надето в каждом слоте.
