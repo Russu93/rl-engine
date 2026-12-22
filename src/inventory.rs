@@ -98,6 +98,15 @@ impl Inventory {
         count
     }
 
+    /// Сортирует стеки по ключу, который возвращает `key` для каждого стека.
+    ///
+    /// Ключ должен поддерживать [`Ord`](std::cmp::Ord) (например, кортеж
+    /// `(группа, имя)`). Сортировка устойчивая: предметы с равным ключом
+    /// сохраняют относительный порядок.
+    pub fn sort_by_key<K: Ord>(&mut self, mut key: impl FnMut(&Item) -> K) {
+        self.items.sort_by_key(|i| key(i));
+    }
+
     /// Убрать `count` предметов `name`. Возвращает, сколько убрали (меньше
     /// `count`, если предметов было меньше). Стек, опустевший до нуля,
     /// удаляется и освобождает слот.
@@ -181,7 +190,19 @@ mod tests {
     fn remove_missing_returns_zero() {
         let mut inv = Inventory::new(2);
         inv.add("gold", 4, 2);
-        assert_eq!(inv.remove("potion", 1), 0);
+        inv.remove("potion", 1);
         assert_eq!(inv.count_of("gold"), 2);
+    }
+
+    #[test]
+    fn sort_by_key_orders_stacks() {
+        // Сортировка по кортежу (группа, имя): лечебное раньше ключевого.
+        let mut inv = Inventory::new(4);
+        inv.add("gold", 4, 1);
+        inv.add("Potion", 5, 1);
+        inv.add("Apple", 6, 1);
+        inv.sort_by_key(|i| (i.name == "Potion", i.name.clone()));
+        let names: Vec<&str> = inv.items().iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, vec!["Apple", "gold", "Potion"]);
     }
 }

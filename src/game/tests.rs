@@ -801,6 +801,124 @@ use std::collections::HashSet;
     }
 
     #[test]
+    fn pickup_sorts_inventory_by_type_then_name() {
+        // После подбора рюкзак отсортирован: лечебные → ключи → экипируемые →
+        // прочее; внутри группы — по алфавиту.
+        let mut def = corridor_items_def(&["gold", "Potion", "RedKey", "Sword", "Antidote"]);
+        // Antidote и Potion — лечебные предметы.
+        for e in def
+            .entities
+            .iter_mut()
+            .filter(|e| e.name == "Potion" || e.name == "Antidote")
+        {
+            e.heal = 5;
+        }
+        def.keys.push(KeyDef {
+            name: "RedKey".into(),
+            lock: "red".into(),
+        });
+        def.equip.push(EquipRecipe {
+            name: "Sword".into(),
+            tile: 3,
+            slot: EquipSlot::Weapon,
+            atk_bonus: 2,
+            def_bonus: 0,
+            hp_bonus: 0,
+        });
+        let mut g = Game::new(def);
+        // Пять шагов вправо подбирают все пять предметов.
+        for _ in 0..5 {
+            g.step(Input::Right);
+        }
+        let names: Vec<&str> = g.inventory().items().iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["Antidote", "Potion", "RedKey", "Sword", "gold"],
+            "порядок: лечебные (алфавит) → ключ → экипируемое → прочее"
+        );
+    }
+
+    #[test]
+    fn equip_screen_shows_before_after_compare() {
+        // При выборе пункта экран экипировки показывает «до → после»:
+        // надевание, снятие и замену в слоте. Рюкзак отсортирован, поэтому
+        // первый пункт — Axe (алфавит раньше Sword).
+        let def = equip_corridor_def(
+            &["Sword", "Axe", "gold"],
+            vec![weapon_recipe("Sword", 2), weapon_recipe("Axe", 4)],
+        );
+        let original = def.clone();
+        let mut game = Game::new(def);
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Right); // Sword в (2,1)
+        advance(&mut game, &original, &mut screen, Input::Right); // Axe в (3,1)
+
+        // E: выбран «Надеть: Axe» — сравнение с текущими характеристиками.
+        advance(&mut game, &original, &mut screen, Input::Char('e'));
+        assert!(matches!(screen, Screen::Equipment { .. }));
+        let text = buf_text(&build_app_screen_with(&game, &screen, Some((100, 30))));
+        assert!(
+            text.contains("Надеть Axe: атк 3→7, защ 1→1, HP 10→10"),
+            "нет сравнения для надевания:\n{}",
+            text
+        );
+
+        // Enter: топор надет, экран перестроен — сравнение теперь для снятия.
+        advance(&mut game, &original, &mut screen, Input::Confirm);
+        assert_eq!(game.player().attack, 7);
+        let text = buf_text(&build_app_screen_with(&game, &screen, Some((100, 30))));
+        assert!(
+            text.contains("Снять Axe: атк 7→3, защ 1→1, HP 10→10"),
+            "нет сравнения для снятия:\n{}",
+            text
+        );
+
+        // ↓ на «Надеть: Sword»: топор уйдёт из слота, его +4 вычтется.
+        advance(&mut game, &original, &mut screen, Input::Down);
+        let text = buf_text(&build_app_screen_with(&game, &screen, Some((100, 30))));
+        assert!(
+            text.contains("Надеть Sword: атк 7→5, защ 1→1, HP 10→10"),
+            "нет сравнения с заменой в слоте:\n{}",
+            text
+        );
+
+        // Enter: меч надет (+2): атака 3 + 2 = 5.
+        advance(&mut game, &original, &mut screen, Input::Confirm);
+        assert_eq!(game.player().attack, 5);
+        let text = buf_text(&build_app_screen_with(&game, &screen, Some((100, 30))));
+        assert!(
+            text.contains("Снять Sword: атк 5→3, защ 1→1, HP 10→10"),
+            "нет сравнения для снятия меча:\n{}",
+            text
+        );
+    }
+
+    #[test]
+    fn equip_compare_handles_hp_bonus() {
+        // Сравнение учитывает бонус и к максимуму HP (щит +5 HP).
+        let shield = EquipRecipe {
+            name: "Shield".into(),
+            tile: 3,
+            slot: EquipSlot::Armor,
+            atk_bonus: 0,
+            def_bonus: 2,
+            hp_bonus: 5,
+        };
+        let def = equip_corridor_def(&["Shield", "gold"], vec![shield]);
+        let original = def.clone();
+        let mut game = Game::new(def);
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Right); // Shield
+        advance(&mut game, &original, &mut screen, Input::Char('e'));
+        let text = buf_text(&build_app_screen_with(&game, &screen, Some((100, 30))));
+        assert!(
+            text.contains("Надеть Shield: атк 3→3, защ 1→3, HP 10→15"),
+            "нет сравнения с HP и защитой:\n{}",
+            text
+        );
+    }
+
+    #[test]
     fn victory_shows_game_over_dialog_and_replays() {
         let original = demo_def();
         let mut game = Game::new(original.clone());

@@ -34,6 +34,27 @@ pub(super) const MAX_BAR_W: usize = 40;
 /// (защита от цепочек `on_despawn → despawn → on_despawn → ...`).
 const MAX_SCRIPT_EVENT_ROUNDS: usize = 32;
 
+/// Группа предмета для сортировки рюкзака: меньше номер — раньше в списке.
+///
+/// Порядок: лечебные предметы → ключи → экипируемые → прочее. Тип определяется
+/// по описанию игры: `heal` у предмета-сущности, список ключей и рецептов
+/// экипировки.
+fn item_group(def: &GameDef, name: &str) -> u8 {
+    if def
+        .entities
+        .iter()
+        .any(|e| e.is_item && e.name == name && e.heal > 0)
+    {
+        0
+    } else if def.keys.iter().any(|k| k.name == name) {
+        1
+    } else if def.equip.iter().any(|r| r.name == name) {
+        2
+    } else {
+        3
+    }
+}
+
 /// Порядок обхода соседей: сначала горизонталь, потом вертикаль.
 ///
 /// Порядок фиксированный: при равных вариантах хода монстр выбирает первого
@@ -362,6 +383,17 @@ impl Game {
                 }
             })
             .collect()
+    }
+
+    /// Сортирует рюкзак: сначала по типу предмета, затем по алфавиту.
+    ///
+    /// Порядок групп: лечебные предметы → ключи → экипируемые → прочее.
+    /// Вызывается автоматически после подбора предмета ([`pickup_at`](Self::pickup_at)),
+    /// поэтому рюкзак всегда лежит в аккуратном порядке.
+    pub fn sort_inventory(&mut self) {
+        let def = &self.def;
+        self.inventory
+            .sort_by_key(|item| (item_group(def, &item.name), item.name.clone()));
     }
 
     /// Выпивает лечебный предмет `name` из инвентаря.
@@ -975,6 +1007,8 @@ impl Game {
         self.def.entities[ii].hp = 0; // помечаем предмет подобранным
         let total = self.inventory.count_of(&name);
         self.log_msg(format!("Подобрано: «{}» (в инвентаре: {}).", name, total));
+        // Рюкзак держим отсортированным: сначала по типу, затем по алфавиту.
+        self.sort_inventory();
         self.sfx.push(Sfx::Pickup);
         // Событие подбора: скрипт может отреагировать (наказать игрока и т.п.).
         self.fire_script(

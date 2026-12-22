@@ -141,10 +141,61 @@ fn equipment_screen(game: &Game) -> (Menu, Vec<EquipAction>) {
     actions.push(EquipAction::Close);
     labels.push("Закрыть".into());
 
+    let hint = equip_compare_hint(game, actions.first());
     let menu = Menu::new("Экипировка")
         .items(labels)
-        .hint("↑↓ — выбор   Enter — ок   Esc — назад");
+        .hint(hint);
     (menu, actions)
+}
+
+/// Подсказка экрана экипировки: для выбранного действия показывает изменение
+/// характеристик «до → после» (атака, защита, максимум HP).
+///
+/// Для `Close` или пустого списка — обычная навигационная подсказка.
+fn equip_compare_hint(game: &Game, action: Option<&EquipAction>) -> String {
+    const NAV: &str = "↑↓ — выбор   Enter — ок   Esc — назад";
+    let p = game.player();
+    let (atk, def, hp) = (p.attack, p.defense, p.max_hp);
+    match action {
+        Some(EquipAction::Equip(name)) => {
+            let Some(recipe) = game.equip_recipe(name) else {
+                return NAV.into();
+            };
+            // При замене в слоте старый предмет снимается: вычитаем его бонусы.
+            let (mut old_atk, mut old_def, mut old_hp) = (0, 0, 0);
+            if let Some(old) = game.equipment().worn(recipe.slot) {
+                old_atk = old.atk_bonus;
+                old_def = old.def_bonus;
+                old_hp = old.hp_bonus;
+            }
+            format!(
+                "Надеть {}: атк {}→{}, защ {}→{}, HP {}→{}",
+                name,
+                atk,
+                atk - old_atk + recipe.atk_bonus,
+                def,
+                def - old_def + recipe.def_bonus,
+                hp,
+                hp - old_hp + recipe.hp_bonus
+            )
+        }
+        Some(EquipAction::Unequip(slot)) => {
+            let Some(r) = game.equipment().worn(*slot) else {
+                return NAV.into();
+            };
+            format!(
+                "Снять {}: атк {}→{}, защ {}→{}, HP {}→{}",
+                r.name,
+                atk,
+                atk - r.atk_bonus,
+                def,
+                def - r.def_bonus,
+                hp,
+                hp - r.hp_bonus
+            )
+        }
+        _ => NAV.into(),
+    }
 }
 
 /// Есть ли на экране экипировки с чем interact'иться: надетый предмет или
@@ -484,6 +535,10 @@ pub(super) fn advance_with_size(
             let before = menu.selected;
             let result = menu.handle_input(input);
             menu_feedback(before, menu.selected, &result);
+            // Выбор переместился — обновляем сравнение «до → после» под меню.
+            if before != menu.selected {
+                menu.hint = Some(equip_compare_hint(game, actions.get(menu.selected)));
+            }
             match result {
                 MenuResult::Selected(i) => {
                     // Копируем действие, чтобы освободить заимствование списка
