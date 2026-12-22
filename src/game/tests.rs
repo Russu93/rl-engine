@@ -1225,6 +1225,50 @@ use std::collections::HashSet;
     }
 
     #[test]
+    fn pause_menu_adjusts_ui_and_music_volume() {
+        // Громкость — глобальное состояние: тест идёт под мьютексом.
+        let _guard = sound::VOLUME_TEST_LOCK.lock().unwrap();
+        let original = demo_def();
+        let mut game = Game::new(original.clone());
+        let mut screen = Screen::Playing;
+        let before_ui = sound::set_ui_volume(0.5);
+        let before_music = sound::set_music_volume(0.5);
+        let sfx_before = sound::volume();
+
+        // Esc — пауза; в меню есть пункты громкости с процентами.
+        advance(&mut game, &original, &mut screen, Input::Back);
+        let text = buf_text(&build_app_screen_with(&game, &screen, Some((80, 30))));
+        assert!(text.contains("Громкость интерфейса: 50%"), "no ui volume item:\n{}", text);
+        assert!(text.contains("Громкость музыки: 50%"), "no music volume item:\n{}", text);
+
+        // Четыре шага вниз — пункт громкости интерфейса; → и ← меняют её
+        // шагом 5% и не трогают громкость эффектов.
+        for _ in 0..4 {
+            advance(&mut game, &original, &mut screen, Input::Down);
+        }
+        advance(&mut game, &original, &mut screen, Input::Right);
+        assert!((sound::ui_volume() - 0.55).abs() < 1e-6, "ui volume not raised");
+        assert_eq!(sound::volume(), sfx_before, "интерфейс не трогает эффекты");
+        advance(&mut game, &original, &mut screen, Input::Left);
+        assert!((sound::ui_volume() - 0.5).abs() < 1e-6, "ui volume not lowered");
+
+        // Шаг вниз — пункт музыки: → поднимает громкость музыки.
+        advance(&mut game, &original, &mut screen, Input::Down);
+        advance(&mut game, &original, &mut screen, Input::Right);
+        assert!((sound::music_volume() - 0.55).abs() < 1e-6, "music volume not raised");
+
+        // Enter на пункте громкости остаётся в паузе, меню показывает новые %.
+        advance(&mut game, &original, &mut screen, Input::Confirm);
+        assert!(matches!(screen, Screen::Paused(_)), "Enter on volume must stay in pause");
+        let text = buf_text(&build_app_screen_with(&game, &screen, Some((80, 30))));
+        assert!(text.contains("Громкость интерфейса: 50%"), "ui label not refreshed:\n{}", text);
+        assert!(text.contains("Громкость музыки: 55%"), "music label not refreshed:\n{}", text);
+
+        sound::set_ui_volume(before_ui);
+        sound::set_music_volume(before_music);
+    }
+
+    #[test]
     fn theme_changes_screen_colors() {
         let mut def = demo_def();
         def.theme = ui::Theme::day();

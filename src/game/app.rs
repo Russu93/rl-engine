@@ -103,13 +103,28 @@ pub(super) fn main_menu() -> Menu {
 fn pause_menu() -> Menu {
     Menu::new("Пауза")
         .items([
-            "Продолжить",
-            "Начать заново",
-            "Управление",
-            "Выход в меню",
+            "Продолжить".to_string(),
+            "Начать заново".to_string(),
+            "Управление".to_string(),
+            "Выход в меню".to_string(),
+            format!(
+                "Громкость интерфейса: {}%  (←→)",
+                (sound::ui_volume() * 100.0).round() as u32
+            ),
+            format!(
+                "Громкость музыки: {}%  (←→)",
+                (sound::music_volume() * 100.0).round() as u32
+            ),
         ])
-        .hint("↑↓ — выбор   Enter — ок   Esc — продолжить")
+        .hint("↑↓ — выбор   ←→ — громкость   Enter — ок   Esc — продолжить")
 }
+
+/// Индексы пунктов громкости в меню паузы (после «Выход в меню»).
+const PAUSE_UI_VOLUME: usize = 4;
+const PAUSE_MUSIC_VOLUME: usize = 5;
+
+/// Шаг изменения громкости в меню паузы (5%).
+const VOLUME_STEP: f32 = 0.05;
 
 /// Собирает экран экипировки: меню действий и параллельный список действий.
 ///
@@ -314,6 +329,7 @@ fn help_dialog() -> Dialog {
         .line("1..9 — быстрый выбор пункта меню")
         .line("M — включить/выключить звук")
         .line("- или + — громкость эффектов")
+        .line("←→ в паузе — громкость интерфейса и музыки")
         .line("↑↓ в этом окне — прокрутка текста")
         .line("Скрипт: on_start, on_turn, on_move, on_key,")
         .line("  on_pickup, on_attack, on_kill, on_hurt,")
@@ -511,6 +527,25 @@ pub(super) fn advance_with_size(
 
         // --- Пауза ---
         Screen::Paused(menu) => {
+            // ←/→ на пунктах громкости — менять её шагом 5%, не выходя
+            // из паузы: меню пересобирается с новым значением.
+            if matches!(input, Input::Left | Input::Right) && menu.selected >= PAUSE_UI_VOLUME {
+                let delta = if matches!(input, Input::Right) {
+                    VOLUME_STEP
+                } else {
+                    -VOLUME_STEP
+                };
+                if menu.selected == PAUSE_UI_VOLUME {
+                    sound::set_ui_volume(sound::ui_volume() + delta);
+                } else {
+                    sound::set_music_volume(sound::music_volume() + delta);
+                }
+                let selected = menu.selected;
+                *menu = pause_menu();
+                menu.selected = selected;
+                sound::play(Sfx::MenuMove);
+                return Flow::Continue;
+            }
             let before = menu.selected;
             let result = menu.handle_input(input);
             menu_feedback(before, menu.selected, &result);
@@ -526,6 +561,8 @@ pub(super) fn advance_with_size(
                         dialog: help_dialog(),
                     };
                 }
+                // Пункты громкости настраиваются ←/→; Enter по ним — ничего.
+                MenuResult::Selected(PAUSE_UI_VOLUME | PAUSE_MUSIC_VOLUME) => {}
                 MenuResult::Selected(_) => *screen = Screen::MainMenu(main_menu()),
                 MenuResult::None => {}
             }

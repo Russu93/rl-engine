@@ -113,3 +113,29 @@ pub(super) fn is_step(sfx: Sfx) -> bool {
     matches!(sfx, Sfx::Step | Sfx::StepSoft | Sfx::StepWet)
 }
 
+/// Канал громкости: у эффектов, интерфейса и музыки она своя.
+///
+/// [`channel`] относит каждый [`Sfx`] к каналу, а [`play`](crate::sound::play)
+/// берёт громкость именно этого канала.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    /// Игровые эффекты мира: шаг, удар, подбор, двери, заклинания.
+    Sfx,
+    /// Звуки интерфейса: перемещение и выбор в меню и диалогах.
+    Ui,
+    /// Музыкальный слой (пока зарезервирован: музыки в движке ещё нет).
+    Music,
+}
+
+/// Канал, к которому относится звуковой эффект.
+///
+/// Меню (`MenuMove`, `MenuSelect`) идёт в канал [`Channel::Ui`], всё
+/// остальное — в [`Channel::Sfx`]. Канал [`Channel::Music`] для [`Sfx`] не
+/// используется: у него отдельная громкость [`music_volume`](crate::sound::music_volume).
+pub fn channel(sfx: Sfx) -> Channel {
+    match sfx {
+        Sfx::MenuMove | Sfx::MenuSelect => Channel::Ui,
+        _ => Channel::Sfx,
+    }
+}
+

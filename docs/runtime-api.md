@@ -311,14 +311,17 @@ pub struct KeyDef  { pub name: String, pub lock: String }
 | Тип / функция | Назначение |
 |---|---|
 | `Sfx` | `Step`, `StepSoft`, `StepWet`, `Pickup`, `Attack`, `Hurt`, `Kill`, `Victory`, `Defeat`, `Wait`, `Spell`, `MenuMove`, `MenuSelect` |
-| `sound::play(sfx)` | неблокирующе поставить звук в очередь (в тестах — no-op) |
+| `Channel` / `sound::channel(sfx)` | канал звука: `Sfx` (эффекты), `Ui` (меню и диалоги), `Music` (зарезервирован) |
+| `sound::play(sfx)` | неблокирующе поставить звук в очередь (в тестах — no-op); громкость берётся из канала эффекта |
 | `sound::enabled()` / `set_enabled(on)` / `toggle()` | глобальный выключатель звука |
-| `sound::volume()` / `set_volume(v)` | громкость эффектов (0.0–1.0) |
+| `sound::volume()` / `set_volume(v)` | громкость игровых эффектов (0.0–1.0) |
+| `sound::ui_volume()` / `set_ui_volume(v)` | громкость звуков интерфейса (0.0–1.0) |
 | `sound::music_volume()` / `set_music_volume(v)` | громкость музыкального слоя |
 | `sound::render_wav(notes, volume)` / `preset(sfx)` | синтез WAV и ноты пресета |
 
 Звук отключается `RL_SFX=off` (или `0`, `false`, `mute`, `no`). В партии `M`
-переключает звук, `-`/`+` — громкость эффектов.
+переключает звук, `-`/`+` — громкость эффектов. В меню паузы `←`/`→` на
+пунктах «Громкость интерфейса» и «Громкость музыки» меняют её шагом 5%.
 
 ---
 
@@ -331,7 +334,7 @@ script.take_commands() -> Vec<Command>  // забрать очередь ком�
 ```
 
 Типы `Command`, `EventArgs`, `WorldSnapshot`, функция `sfx_from_name` —
-в модуле `script`. Список событий (12), таблица `world`, API действий и
+в модуле `script`. Список событий (16), таблица `world`, API действий и
 песочница описаны в [🔮 Книге заклинаний](scripting.md); `Game` сам вызывает
 `fire_script` в нужный момент партии.
 

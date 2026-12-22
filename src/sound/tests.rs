@@ -1,7 +1,10 @@
 //! Тесты звука: валидность WAV, пресеты, громкость и коалесинг шагов.
 
-use super::player::{enabled, music_volume, set_enabled, set_music_volume, set_volume, toggle, volume, VOLUME_TEST_LOCK};
-use super::presets::{is_step, preset, DEFAULT_VOLUME, Sfx};
+use super::player::{
+    channel_volume, enabled, music_volume, set_enabled, set_music_volume, set_ui_volume,
+    set_volume, toggle, ui_volume, volume, VOLUME_TEST_LOCK,
+};
+use super::presets::{channel, is_step, preset, Channel, DEFAULT_VOLUME, Sfx};
 use super::synth::render_wav;
 
 
@@ -94,6 +97,48 @@ use super::synth::render_wav;
         assert_eq!(set_music_volume(2.0), 1.0);
         assert_eq!(set_music_volume(-2.0), 0.0);
         set_music_volume(before_music);
+    }
+
+    #[test]
+    fn channel_assigns_menu_sounds_to_ui() {
+        // Меню — канал интерфейса, остальные эффекты — игровой канал.
+        assert_eq!(channel(Sfx::MenuMove), Channel::Ui);
+        assert_eq!(channel(Sfx::MenuSelect), Channel::Ui);
+        assert_eq!(channel(Sfx::Step), Channel::Sfx);
+        assert_eq!(channel(Sfx::Attack), Channel::Sfx);
+        assert_eq!(channel(Sfx::Pickup), Channel::Sfx);
+    }
+
+    #[test]
+    fn ui_volume_is_separate_from_sfx_and_music() {
+        let _guard = VOLUME_TEST_LOCK.lock().unwrap();
+        let before_sfx = volume();
+        let before_music = music_volume();
+        let before_ui = ui_volume();
+        // Громкость интерфейса живёт отдельно: эффекты и музыка не меняются.
+        assert_eq!(set_ui_volume(0.6), 0.6);
+        assert_eq!(ui_volume(), 0.6);
+        assert_eq!(volume(), before_sfx, "интерфейс не трогает эффекты");
+        assert_eq!(music_volume(), before_music, "интерфейс не трогает музыку");
+        // Зажим в 0.0..=1.0 и откат NaN — как у остальных каналов.
+        assert_eq!(set_ui_volume(3.0), 1.0);
+        assert_eq!(set_ui_volume(-1.0), 0.0);
+        assert_eq!(set_ui_volume(f32::NAN), DEFAULT_VOLUME);
+        set_ui_volume(before_ui);
+    }
+
+    #[test]
+    fn channel_volume_follows_channel() {
+        let _guard = VOLUME_TEST_LOCK.lock().unwrap();
+        let before_sfx = volume();
+        let before_ui = ui_volume();
+        // Меню слышит громкость интерфейса, шаг — громкость эффектов.
+        set_ui_volume(0.1);
+        set_volume(0.9);
+        assert_eq!(channel_volume(Sfx::MenuMove), 0.1);
+        assert_eq!(channel_volume(Sfx::Step), 0.9);
+        set_ui_volume(before_ui);
+        set_volume(before_sfx);
     }
 
     #[test]

@@ -30,6 +30,10 @@ static SFX_VOLUME: std::sync::atomic::AtomicU32 =
 static MUSIC_VOLUME: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(DEFAULT_VOLUME.to_bits());
 
+/// Громкость звуков интерфейса (меню и диалоги, доля 0.0..=1.0).
+static UI_VOLUME: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(DEFAULT_VOLUME.to_bits());
+
 /// Включён ли звук сейчас.
 pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
@@ -96,6 +100,31 @@ pub fn set_music_volume(v: f32) -> f32 {
     let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { DEFAULT_VOLUME };
     MUSIC_VOLUME.store(v.to_bits(), Ordering::Relaxed);
     v
+}
+
+/// Текущая громкость звуков интерфейса (0.0..=1.0).
+pub fn ui_volume() -> f32 {
+    f32::from_bits(UI_VOLUME.load(Ordering::Relaxed))
+}
+
+/// Устанавливает громкость звуков интерфейса (значения вне 0.0..=1.0
+/// зажимаются). Возвращает фактически установленную громкость.
+pub fn set_ui_volume(v: f32) -> f32 {
+    let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { DEFAULT_VOLUME };
+    UI_VOLUME.store(v.to_bits(), Ordering::Relaxed);
+    v
+}
+
+/// Громкость канала, к которому относится эффект.
+///
+/// [`channel`] решает, из какого канала брать громкость: интерфейс —
+/// [`ui_volume`], музыка — [`music_volume`], всё остальное — [`volume`].
+pub(super) fn channel_volume(sfx: Sfx) -> f32 {
+    match super::presets::channel(sfx) {
+        super::presets::Channel::Ui => ui_volume(),
+        super::presets::Channel::Music => music_volume(),
+        super::presets::Channel::Sfx => volume(),
+    }
 }
 
 /// Отключён ли звук переменной окружения `RL_SFX`.
@@ -213,7 +242,8 @@ fn play_blocking(sfx: Sfx) {
     if is_step(sfx) {
         PLAYING_STEP.store(true, Ordering::Relaxed);
     }
-    let wav = render_wav(preset(sfx), volume());
+    // Громкость берётся из канала эффекта: интерфейс отдельно от эффектов.
+    let wav = render_wav(preset(sfx), channel_volume(sfx));
     // Уникальное имя: pid + счётчик, чтобы не пересекаться с другими
     // процессами и параллельными вызовами.
     let path = std::env::temp_dir().join(format!(
