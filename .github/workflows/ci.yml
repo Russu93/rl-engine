@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Три ОС: Linux, Windows, macOS — движок собирается везде.
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Установить Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Кэш cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Тесты (cargo test)
+        run: cargo test --all
+
+      - name: Релизная сборка (cargo build --release)
+        run: cargo build --release
+
+  # Проверка docs-сайта: пересборка docs.js не расходится с закоммиченным.
+  site:
+    name: site docs check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Установить Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Проверить актуальность site/js/docs.js
+        run: |
+          python3 site/tools/build_docs.py
+          git diff --exit-code site/js/docs.js || {
+            echo "site/js/docs.js устарел: запусти python3 site/tools/build_docs.py и закоммить"
+            exit 1
+          }

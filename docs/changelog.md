@@ -11,6 +11,11 @@
 
 ### Движок
 
+* **CI (GitHub Actions).** Workflow `CI` на каждый push в `master` и pull
+  request: матрица из трёх ОС (Ubuntu, Windows, macOS) — `cargo test --all` +
+  `cargo build --release` с кэшем cargo; отдельная job-проверка сайта —
+  пересборка `site/js/docs.js` из `docs/*.md` и сравнение с закоммиченным
+  (расхождение валит CI). Badge CI добавлен в шапку README.
 * **Шаблоны проектов.** `rlc new <имя> [DIR] --template basic|arena|dark`
   (или `-t`, в любом месте аргументов, в т.ч. `--template=<T>`). Три шаблона:
   `basic` — комната с золотом и гоблином (`victory collect`), `arena` — арена

@@ -4,6 +4,8 @@
 
 **Движок текстовых рогаликов на Rust**
 
+[![CI](https://github.com/Russu93/rl-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/Russu93/rl-engine/actions/workflows/ci.yml)
+
 `свиток .rgl` → `артефакт .rlpack` → `нативный бинарник`
 
 </div>
