@@ -1,0 +1,80 @@
+# showcase.rgl — показательная витрина возможностей rl-engine.
+#
+# Что демонстрирует пример:
+#   * тему `inferno`, три поверхности тайлов (камень / мягкая / влажная);
+#   * экипировку (меч и броня), зелье, ключ и запертую дверь;
+#   * свитки-заклинания всех трёх эффектов: огненный шар, лечение, телепорт;
+#   * Lua-скрипт showcase.lua, в котором есть ВСЕ 17 событий движка;
+#   * победу по условию «повергнуть всех врагов».
+#
+# Карта 36x16: четыре зоны, соединённые проходами.
+#   верх-лево  — старт, зелье, свитки лечения и телепорта, трава и вода;
+#   верх-право — гоблины, золото, огненный свиток, летучая мышь;
+#   левый низ  — ключ RedKey и броня Mail за запертой дверью;
+#   центр/право низ — гоблин, летучая мышь, золото, меч, лужа воды.
+#
+# Справка в игре — клавиша h.
+
+game "Витрина возможностей"
+size 36 16
+vision 7
+victory kill
+theme inferno
+
+msg "Витрина rl-engine: экипировка, зелья, ключи, свитки и 17 событий Lua."
+msg "Цель: повергнуть всех врагов. Справка — h."
+
+tile floor   .  grey       walk see stone
+tile wall    #  darkgrey   solid opaque
+tile grass   ,  green      walk see soft
+tile water   ~  blue       walk see wet
+tile hero    @  yellow     walk see
+tile goblin  g  red        walk see
+tile bat     b  magenta    walk see
+tile gold    $  gold       walk see
+tile potion  !  red        walk see
+tile sword   /  lightgrey  walk see
+tile mail    ]  brown      walk see
+tile key     k  gold       walk see
+tile door    +  brown      solid opaque
+tile open    o  lightgrey  walk see
+tile scroll  ?  cyan       walk see
+
+map {
+"####################################"
+"#....,,,....#......................#"
+"#.@..,,,....#..g.......$.......g...#"
+"#....,,,..!.#......................#"
+"#.........?.#....?.................#"
+"#..?........#..................b...#"
+"#...........#......................#"
+"####.###.#######.######.############"
+"#....#............#....~~~.........#"
+"#.k..#....$.......#.....,,,........#"
+"#....#............#.....,,,........#"
+"#....+............#.....,,,..../...#"
+"#..].#............#................#"
+"#....#.......g....#..........b.....#"
+"#....#............#................#"
+"####################################"
+}
+
+entity hero   Hero        2 2   hp 16 atk 4 def 1 player
+entity goblin Goblin     15 2   hp 6  atk 2 def 0 hostile
+entity goblin Goblin     31 2   hp 6  atk 2 def 0 hostile
+entity bat    Bat        31 5   hp 4  atk 2 def 0 hostile
+entity goblin Goblin     13 13  hp 6  atk 2 def 0 hostile
+entity bat    Bat        29 13  hp 4  atk 2 def 0 hostile
+entity gold   Gold       23 2   item
+entity gold   Gold       10 9   item
+entity potion Potion     10 3   item heal 6
+entity sword  Sword      31 11  item equip slot weapon atk 2
+entity mail   Mail        3 12  item equip slot armor def 1 hp 4
+entity key    RedKey      2 9   item key red
+entity scroll FireScroll 10 4   item scroll fireball 2
+entity scroll HealScroll  3 5   item scroll heal 5
+entity scroll WarpScroll 17 4   item scroll teleport
+
+door red door open
+
+script "showcase.lua"

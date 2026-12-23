@@ -1143,6 +1143,29 @@ use std::collections::HashSet;
     }
 
     #[test]
+    fn panel_layout_shows_hero_and_inventory() {
+        // Просторный экран получает панельную раскладку: шапка с названием и
+        // ходом, колонка «Герой»/«Рюкзак», журнал и подсказки.
+        let def = inv_corridor_def(&[("Potion", 5)], vec![]);
+        let original = def.clone();
+        let mut game = Game::new(def);
+        let mut screen = Screen::Playing;
+        advance(&mut game, &original, &mut screen, Input::Right); // подбираем Potion
+        let buf = build_app_screen_with(&game, &screen, Some((100, 30)));
+        let text = buf_text(&buf);
+        assert!(text.contains("heal-test"), "нет названия игры в шапке:\n{}", text);
+        assert!(text.contains("Ход:"), "нет счёта ходов:\n{}", text);
+        assert!(text.contains("ГЕРОЙ"), "нет колонки героя:\n{}", text);
+        assert!(text.contains("РЮКЗАК"), "нет колонки рюкзака:\n{}", text);
+        assert!(text.contains("Potion ×1"), "нет стека в рюкзаке:\n{}", text);
+        assert!(text.contains("Цель"), "нет цели партии:\n{}", text);
+        // Тесный экран остаётся на компактной панели (без правой колонки).
+        let small = build_app_screen_with(&game, &screen, Some((60, 24)));
+        let small_text = buf_text(&small);
+        assert!(!small_text.contains("ЭКИПИРОВКА"), "узкий экран не должен рисовать колонку:\n{}", small_text);
+    }
+
+    #[test]
     fn quick_slots_use_items_without_opening_screens() {
         // Цифры 1..9 — быстрые слоты: предмет используется сразу, экран не
         // открывается, ход не тратится. Слот 1 — лечебный предмет (сортировка:

@@ -410,3 +410,81 @@ fn hollow_depths_parses_packs_and_runs_lua_without_errors() {
         .collect();
     assert!(errors.is_empty(), "ошибки Lua-скрипта: {:?}", errors);
 }
+
+#[test]
+fn anton_legend_parses_packs_and_runs_lua() {
+    // Шуточная игра-пример: 60x22, шесть зон, ключ-дверь, экипировка, свитки
+    // и Lua-скрипт со всеми 17 событиями.
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let path = base.join("anton_legend.rgl");
+    let src = std::fs::read_to_string(&path).expect("read anton_legend.rgl");
+
+    let def = parser::parse_with_base(&src, Some(base.as_path())).expect("parse anton_legend");
+    assert_eq!(def.name, "Онтон и волшебный мир дедлайнов");
+    assert_eq!((def.width, def.height), (60, 22));
+    assert!(def.script.is_some(), "Lua-скрипт должен подключиться");
+    // Все возможности движка задействованы.
+    assert_eq!(def.scrolls.len(), 4, "нужны свитки всех эффектов");
+    assert_eq!(def.keys.len(), 1, "нужен ключ-роутер");
+    assert_eq!(def.doors.len(), 1, "нужна запертая дверь");
+    assert_eq!(def.equip.len(), 3, "три слота экипировки");
+    assert!(def.entities.iter().any(|e| e.heal > 0), "нужны зелья-кофе");
+    assert!(def.entities.iter().any(|e| e.name == "Скевоморф"), "нужен босс");
+    // Поверхности: камень, трава (мягкая) и вода (влажная).
+    assert!(def.tiles.iter().any(|t| t.surface == rl_engine::tile::Surface::Soft));
+    assert!(def.tiles.iter().any(|t| t.surface == rl_engine::tile::Surface::Wet));
+
+    // Бинарный round-trip без потерь.
+    let bytes = rl_engine::pack::pack(&def);
+    let back = rl_engine::pack::unpack(&bytes).expect("unpack");
+    assert_eq!(back.entities.len(), def.entities.len());
+    assert_eq!(back.map.tiles, def.map.tiles);
+    assert_eq!(back.script, def.script);
+
+    // Старт: on_start приветствует, справка (h) и шутка (t) не падают.
+    let mut game = Game::new(def);
+    assert!(
+        game.log.iter().any(|m| m.contains("средневековье")),
+        "on_start не сработал: {:?}",
+        game.log
+    );
+    game.on_key(Input::Char('h'));
+    game.on_key(Input::Char('t'));
+    assert!(
+        game.log.iter().any(|m| m.contains("Справка Онтона")),
+        "on_key(h) не показал справку"
+    );
+
+    // Детерминированный бой: блуждаем и жмём клавиши скрипта до конца партии
+    // (или 4000 ходов — с запасом на 10-минутную партию).
+    let dirs = [Input::Up, Input::Down, Input::Left, Input::Right, Input::Wait];
+    let mut seed: u32 = 0xA0F10C;
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed
+    };
+    for _ in 0..4000 {
+        if game.over {
+            break;
+        }
+        let r = next() % 12;
+        let input = match r {
+            0 => Input::Char('t'),
+            1 => Input::Char('i'),
+            _ => dirs[(next() as usize) % dirs.len()],
+        };
+        if matches!(input, Input::Char('t') | Input::Char('i')) {
+            game.on_key(input);
+        } else {
+            game.step(input);
+        }
+    }
+
+    // Ни одно событие Lua не должно завершиться ошибкой.
+    let errors: Vec<&String> = game
+        .log
+        .iter()
+        .filter(|m| m.contains("Ошибка скрипта") || m.contains("Скрипт не загружен"))
+        .collect();
+    assert!(errors.is_empty(), "ошибки Lua-скрипта: {:?}", errors);
+}

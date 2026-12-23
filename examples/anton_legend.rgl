@@ -1,0 +1,107 @@
+# anton_legend.rgl — шуточная RPG «Онтон и волшебный мир дедлайнов».
+#
+# Показательная игра на все возможности движка: тема `inferno`, три
+# поверхности (камень/трава/вода), шесть зон, запертая дверь с ключом,
+# экипировка (три слота), зелья, свитки всех трёх эффектов и Lua-скрипт,
+# в котором задействованы все 17 событий движка.
+#
+# Сюжет: Онтон — обычный менеджер — провалился в средневековый мир, где
+# вместо драконов — дедлайны, вместо магии — созвоны. Чтобы вернуться
+# домой, нужно пройти башню Скевоморфа и повергнуть всех врагов.
+#
+# Управление: стрелки/hjkl — ход и удар, I — рюкзак, E — экипировка,
+# P — зелья, D — выброс, C — характеристики, 1..9 — быстрые слоты,
+# h — справка (в игре), Esc — пауза.
+
+game "Онтон и волшебный мир дедлайнов"
+size 60 22
+vision 6
+victory kill
+theme inferno
+
+msg "Онтон провалился в средневековый мир. Здесь вместо драконов — дедлайны."
+msg "Цель: повергнуть всех врагов и добраться до башни Скевоморфа. Справка — h."
+
+tile floor   .  grey       walk see stone
+tile wall    #  darkgrey   solid opaque
+tile grass   ,  green      walk see soft
+tile water   ~  blue       walk see wet
+tile hero    @  yellow     walk see
+tile goblin  g  red        walk see
+tile bat     b  magenta    walk see
+tile lich    L  white      walk see
+tile gold    $  gold       walk see
+tile coffee  !  brown      walk see
+tile keyboard /  lightgrey walk see
+tile hoodie  ]  cyan       walk see
+tile badge   B  gold       walk see
+tile router  k  gold       walk see
+tile scroll  ?  cyan       walk see
+tile door    +  brown      solid opaque
+tile open    o  lightgrey  walk see
+
+map {
+"############################################################"
+"############################################################"
+"##...............#####...........g..b..#####.,.,..,.,.,,..##"
+"##.@.......g$....#####.....?...........#####,,..]..,..,$.?##"
+"##.........!.....#####.................#####,..B.,,,......##"
+"##.g..................../........!............,......,..,.##"
+"##...............#####.................#####,.g...........##"
+"##...............#####..b..............#####,.......,.,,,.##"
+"##...............#####..........g......#####,,..,..b......##"
+"#########.####################.###################.#########"
+"#########.####################.###################.#########"
+"#########.####################.###################.#########"
+"#########.####################.###################.#########"
+"##.g.............#####.~~~~..~~g.b.....#####......+.......##"
+"##...............#####~......~.~~~~.~~~#####..............##"
+"##........g......#####~.~..~~..~....~~.#####.........$....##"
+"##.....$..............~.~~..~.~....~.~....................##"
+"##...g.....?.....#####...~...g..~k.~?~~#####..............##"
+"##...............#####.......~~~~......#####..........b.L.##"
+"##.......!b......#####~g....~........~~#####...g....b.....##"
+"############################################################"
+"############################################################"
+}
+
+entity hero   Онтон            3 3   hp 22 atk 3 def 1 player
+entity goblin   Дедлайн            11  3   hp 5 atk 2 def 0 hostile
+entity goblin   Правка              3  5   hp 6 atk 2 def 0 hostile
+entity bat      Совещание          36  2   hp 4 atk 2 def 0 hostile
+entity bat      Совещание          24  7   hp 4 atk 2 def 0 hostile
+entity goblin   Токсик-тимлид      33  2   hp 8 atk 3 def 1 hostile
+entity goblin   Правка             32  8   hp 6 atk 2 def 0 hostile
+entity bat      Совещание          51  8   hp 4 atk 2 def 0 hostile
+entity goblin   Дедлайн            46  6   hp 5 atk 2 def 0 hostile
+entity goblin   Релиз-менеджер      3 13   hp 9 atk 3 def 1 hostile
+entity goblin   Токсик-тимлид      10 15   hp 8 atk 3 def 1 hostile
+entity bat      Совещание          10 19   hp 4 atk 2 def 0 hostile
+entity goblin   Правка              5 17   hp 6 atk 2 def 0 hostile
+entity bat      Совещание          33 13   hp 4 atk 2 def 0 hostile
+entity goblin   Дедлайн            31 13   hp 5 atk 2 def 0 hostile
+entity goblin   Релиз-менеджер     29 17   hp 9 atk 3 def 1 hostile
+entity goblin   Токсик-тимлид      23 19   hp 8 atk 3 def 1 hostile
+entity goblin   Дедлайн            47 19   hp 5 atk 2 def 0 hostile
+entity bat      Совещание          52 19   hp 4 atk 2 def 0 hostile
+entity bat      Совещание          54 18   hp 4 atk 2 def 0 hostile
+entity lich     Скевоморф          56 18   hp 22 atk 5 def 2 hostile
+entity coffee   Кофе               11  4   item heal 6
+entity coffee   Кофе               33  5   item heal 6
+entity coffee   Кофе                9 19   item heal 6
+entity keyboard Клавиатура         24  5   item equip slot weapon atk 3
+entity hoodie   Худи               48  3   item equip slot armor def 2 hp 6
+entity badge    Бейдж              47  4   item equip slot trinket atk 1 hp 4
+entity router   Роутер             33 17   item key wifi
+entity scroll    СвитокПятницы      27  3   item scroll fireball 2
+entity scroll    СвитокПятницы      11 17   item scroll fireball 2
+entity scroll    СвитокОтпуска      57  3   item scroll heal 10
+entity scroll    СвитокДемо         36 17   item scroll teleport
+entity gold     Золото             12  3   item
+entity gold     Золото             55  3   item
+entity gold     Золото              7 16   item
+entity gold     Золото             53 15   item
+
+door wifi door open
+
+script "anton_legend.lua"
