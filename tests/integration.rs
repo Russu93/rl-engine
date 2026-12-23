@@ -488,3 +488,68 @@ fn anton_legend_parses_packs_and_runs_lua() {
         .collect();
     assert!(errors.is_empty(), "ошибки Lua-скрипта: {:?}", errors);
 }
+
+#[test]
+fn example_maps_have_no_entity_symbols() {
+    // Регрессия: символы тайлов сущностей не должны лежать в `map { ... }`.
+    // Иначе после гибели врага или подбора предмета на карте остаётся
+    // «неубираемый значок» — тайл сущности рисуется поверх пола.
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let mut checked = 0usize;
+    for entry in std::fs::read_dir(base).expect("read examples") {
+        let path = entry.expect("entry").path();
+        if path.extension().and_then(|e| e.to_str()) != Some("rgl") {
+            continue;
+        }
+        let src = std::fs::read_to_string(&path).expect("read rgl");
+        // Тайл -> символ.
+        let mut tile_sym: Vec<(String, char)> = Vec::new();
+        for line in src.lines() {
+            let mut it = line.split_whitespace();
+            if it.next() == Some("tile") {
+                if let (Some(name), Some(sym)) = (it.next(), it.next()) {
+                    if let Some(c) = sym.chars().next() {
+                        tile_sym.push((name.to_string(), c));
+                    }
+                }
+            }
+        }
+        // Символы тайлов, используемых сущностями (двери-тайлы не считаем:
+        // они legitimately стоят на карте).
+        let mut entity_syms: Vec<char> = Vec::new();
+        for line in src.lines() {
+            let mut it = line.split_whitespace();
+            if it.next() == Some("entity") {
+                if let Some(tile) = it.next() {
+                    if !tile.starts_with("door") {
+                        if let Some((_, sym)) = tile_sym.iter().find(|(n, _)| n == tile) {
+                            entity_syms.push(*sym);
+                        }
+                    }
+                }
+            }
+        }
+        // Строки карты.
+        let in_map = src.contains("map {");
+        if !in_map || entity_syms.is_empty() {
+            continue;
+        }
+        checked += 1;
+        let map_src: String = src
+            .lines()
+            .skip_while(|l| !l.starts_with("map {"))
+            .skip(1)
+            .take_while(|l| !l.starts_with('}'))
+            .map(|l| l.trim().trim_matches('"').to_string())
+            .collect();
+        for sym in &entity_syms {
+            assert!(
+                !map_src.contains(*sym),
+                "{}: символ тайла сущности '{}' остался на карте",
+                path.display(),
+                sym
+            );
+        }
+    }
+    assert!(checked >= 4, "проверено слишком мало примеров: {}", checked);
+}
